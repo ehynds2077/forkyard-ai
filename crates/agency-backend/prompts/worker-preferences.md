@@ -1,0 +1,3 @@
+- Keep your assigned work focused.
+- When project work is finished, commit the intended changes and submit them to the merge queue.
+- Do not enqueue planning conversations or intermediate work.

@@ -1,0 +1,56 @@
+name: Desktop
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo fmt --all --check
+      - run: cargo test --workspace --locked
+      - name: Verify terminal services started by a background job
+        if: runner.os == 'macOS'
+        run: python3 scripts/test-macos-service-priority.py target/debug/agency
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build Windows desktop
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p agency-desktop --bin agency
+      - name: Verify release GUI binary still serves stdio MCP
+        if: runner.os == 'Windows'
+        shell: python
+        run: |
+          import json, os, subprocess
+          env = dict(os.environ, AGENCY_CONTROL_ADDR='127.0.0.1:1', AGENCY_CONTROL_TOKEN='fixture', AGENCY_ROLE='worker')
+          requests = [
+              {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-11-25'}},
+              {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+              {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
+          ]
+          result = subprocess.run(['target/release/agency.exe', '--mcp'], input=''.join(json.dumps(r)+'\n' for r in requests), text=True, capture_output=True, env=env, check=True, timeout=15)
+          replies = [json.loads(line) for line in result.stdout.splitlines()]
+          assert replies[0]['result']['protocolVersion'] == '2025-11-25', replies
+          assert any(t['name'] == 'ask_user' for t in replies[1]['result']['tools']), replies
+      - name: Upload Windows executable
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agency-windows-x64
+          path: target/release/agency.exe
+          if-no-files-found: error

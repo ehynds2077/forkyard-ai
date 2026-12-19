@@ -1,0 +1,49 @@
+[package]
+name = "agency-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agency"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+agency-core.workspace = true
+agency-git.workspace = true
+agency-agents.workspace = true
+agency-protocol.workspace = true
+agency-session-host.workspace = true
+agency-backend.workspace = true
+agency-menubar = { path = "../shared/agency-menubar" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+egui_tiles = { version = "0.18", features = ["serde"] }
+vt100 = "0.18.1"
+alacritty_terminal = "0.26.0"
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "x11", "wayland"] }
+# eframe does not forward this feature; egui uses these fonts as the last fallback.
+egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
+fs2 = "0.4.3"
+walkdir = "2.5"
+dirs = "6.0"
+tempfile.workspace = true
+png = "0.18"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+rfd = "0.17.2"
+open = "5"
+url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSResponder", "NSDockTile", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSString", "NSURL"] }
+# The version eframe uses: a hidden Preview sets its own activation policy.
+winit = { version = "0.30", default-features = false }
+
+[lints]
+workspace = true
+

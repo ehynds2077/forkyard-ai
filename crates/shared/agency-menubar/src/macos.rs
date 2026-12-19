@@ -1,0 +1,155 @@
+use agency_protocol::service::ServiceControl;
+use anyhow::{Context, Result};
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
+};
+use objc2_app_kit::{
+    NSAlert, NSApplication, NSApplicationActivationPolicy, NSEventMask, NSMenu, NSMenuItem,
+    NSStatusBar,
+};
+use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSObject, NSObjectProtocol, NSString};
+use std::{path::PathBuf, sync::atomic::Ordering};
+
+struct Actions {
+    control: ServiceControl,
+    executable: PathBuf,
+    root: PathBuf,
+}
+define_class!(
+    // SAFETY: NSObject has no extra subclass requirements. Instances and callbacks
+    // remain on the AppKit main thread and are retained for the menu's lifetime.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Actions]
+    struct Target;
+    unsafe impl NSObjectProtocol for Target {}
+    impl Target {
+        #[unsafe(method(openAgency:))]
+        fn open_agency(&self, _: &NSObject) {
+            if let Err(error) = open_viewer(self.ivars()) {
+                eprintln!("Open Agency: {error}");
+            }
+        }
+        #[unsafe(method(stopBackend:))]
+        fn stop_backend(&self, _: &NSObject) {
+            let mtm=self.mtm();
+            let alert=NSAlert::new(mtm);
+            alert.setMessageText(&NSString::from_str("Stop Agency and all running sessions?"));
+            alert.setInformativeText(&NSString::from_str("Agents and terminals will stop. You can close the Agency window instead to leave work running."));
+            alert.addButtonWithTitle(&NSString::from_str("Keep running"));
+            alert.addButtonWithTitle(&NSString::from_str("Stop all sessions"));
+            if alert.runModal()==1001 {self.ivars().control.stop.store(true,Ordering::Release);}
+        }
+    }
+);
+fn open_viewer(state: &Actions) -> Result<()> {
+    let executable: PathBuf = std::fs::read(state.root.join("backend/viewer.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_else(|| state.executable.clone());
+    // A GUI can be reopened while its workspace backend is being updated.
+    agency_protocol::backend::connection::ensure_running(&state.root, &executable, "Agency")?;
+    let mut command = if let Some(bundle) = executable
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+    {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        command.arg("-a").arg(bundle).arg("--args");
+        command
+    } else {
+        std::process::Command::new(&executable)
+    };
+    // Launch Services does not inherit arbitrary environment from `open`.
+    // Pass the workspace as an argument, including for custom data directories.
+    command.arg("--connect").arg(&state.root).spawn()?;
+    Ok(())
+}
+fn item(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
+    let item = NSMenuItem::new(mtm);
+    item.setTitle(&NSString::from_str(title));
+    item
+}
+pub fn run(control: ServiceControl, name: &str, executable: PathBuf, root: PathBuf) -> Result<()> {
+    let mtm = MainThreadMarker::new().context("Menu bar must start on the main thread")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.finishLaunching();
+    // SAFETY: init is NSObject's initializer and the allocated target has its
+    // required Rust ivars initialized before it can receive any callbacks.
+    let allocated = Target::alloc(mtm).set_ivars(Actions {
+        control: control.clone(),
+        executable,
+        root,
+    });
+    let target: Retained<Target> = unsafe { msg_send![super(allocated), init] };
+    let bar = NSStatusBar::systemStatusBar();
+    let status = bar.statusItemWithLength(-1.0);
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    let title = item(mtm, name);
+    title.setEnabled(false);
+    menu.addItem(&title);
+    let running = item(mtm, "Starting session host…");
+    running.setEnabled(false);
+    menu.addItem(&running);
+    let activity = item(mtm, "");
+    activity.setEnabled(false);
+    menu.addItem(&activity);
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let open = item(mtm, &format!("Open {name}"));
+    let stop = item(mtm, "Stop Agency and all sessions…");
+    // SAFETY: selectors match Target's one-object-argument callbacks above. Target
+    // is retained until after status/menu teardown, so unretained action targets live.
+    unsafe {
+        open.setTarget(Some(&target));
+        open.setAction(Some(sel!(openAgency:)));
+        stop.setTarget(Some(&target));
+        stop.setAction(Some(sel!(stopBackend:)));
+    }
+    menu.addItem(&open);
+    menu.addItem(&stop);
+    status.setMenu(Some(&menu));
+    let label = if name.contains("Preview") {
+        "Agency P"
+    } else {
+        "Agency"
+    };
+    while !control.stop.load(Ordering::Acquire) {
+        objc2::rc::autoreleasepool(|_| {
+            if let Ok(value) = control.status.lock() {
+                if let Some(button) = status.button(mtm) {
+                    button.setTitle(&NSString::from_str(&format!("{label} {}", value.running)));
+                    button.setToolTip(Some(&NSString::from_str(&format!(
+                        "{} working · {} waiting for you",
+                        value.working, value.attention
+                    ))));
+                }
+                running.setTitle(&NSString::from_str(&format!(
+                    "{} sessions connected · {} viewers",
+                    value.running, value.clients
+                )));
+                activity.setTitle(&NSString::from_str(&value.error.clone().unwrap_or_else(
+                    || {
+                        format!(
+                            "{} working · {} waiting for you",
+                            value.working, value.attention
+                        )
+                    },
+                )));
+            }
+            let date = NSDate::dateWithTimeIntervalSinceNow(0.25);
+            // SAFETY: Foundation's run-loop mode is a process-lifetime constant.
+            if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&date),
+                unsafe { NSDefaultRunLoopMode },
+                true,
+            ) {
+                app.sendEvent(&event);
+            }
+        });
+    }
+    status.setMenu(None);
+    bar.removeStatusItem(&status);
+    Ok(())
+}

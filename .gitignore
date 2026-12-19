@@ -1,0 +1,21 @@
+/target/
+.DS_Store
+.agency/
+
+# Local configuration, credentials, and generated dependencies.
+.env
+.env.*
+!.env.example
+!.env.sample
+.aws/
+.codex/
+credentials.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+node_modules/
+__pycache__/
+*.pyc
+

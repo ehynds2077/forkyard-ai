@@ -1,0 +1,47 @@
+[workspace]
+members = [
+    # One crate per process.
+    "crates/agency-desktop",
+    "crates/agency-backend",
+    "crates/agency-session-host",
+    # What they have in common.
+    "crates/shared/agency-protocol",
+    "crates/shared/agency-core",
+    "crates/shared/agency-git",
+    "crates/shared/agency-agents",
+    "crates/shared/agency-menubar",
+    "crates/shared/agency-pairing",
+]
+default-members = ["crates/agency-desktop"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+uuid = { version = "1.28", features = ["v4", "serde"] }
+tempfile = "3.27"
+agency-core = { path = "crates/shared/agency-core" }
+agency-protocol = { path = "crates/shared/agency-protocol" }
+agency-git = { path = "crates/shared/agency-git" }
+agency-agents = { path = "crates/shared/agency-agents" }
+agency-session-host = { path = "crates/agency-session-host" }
+agency-backend = { path = "crates/agency-backend" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# Integration tests hash the full debug executable during cold service startup.
+[profile.test.package.sha2]
+opt-level = 3
+
+# Debug and Preview backends hash the ~80 MB agency binary before every start
+# too; unoptimized, that took 5–20s on a busy machine.
+[profile.dev.package.sha2]
+opt-level = 3
