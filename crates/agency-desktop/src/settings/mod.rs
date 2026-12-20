@@ -1567,7 +1567,10 @@ mod tests {
             assert!(dialog.view.is_hidden(SidebarItem::Manager));
         }
 
-        draw(&mut dialog, click(center(&shown, "Navy")));
+        draw(
+            &mut dialog,
+            click(center(&shown, settings.sidebar_appearance.label())),
+        );
         assert_eq!(dialog.view, settings);
         assert!(!dialog.page_dirty(SettingsPage::View));
     }

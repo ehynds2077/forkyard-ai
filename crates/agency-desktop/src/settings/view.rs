@@ -25,12 +25,12 @@ pub const DEFAULT_CHANGES_SCALE: f32 = 1.0;
 #[serde(rename_all = "snake_case")]
 pub enum SidebarAppearance {
     Classic,
-    #[default]
     #[serde(alias = "rail", alias = "stack", alias = "paper")]
     Navy,
     Outline,
     Focus,
     Current,
+    #[default]
     AgentMark,
 }
 
@@ -375,7 +375,7 @@ mod tests {
         )
         .unwrap();
         let mut settings = ViewSettings::load(dir.path());
-        assert_eq!(settings.sidebar_appearance, SidebarAppearance::Navy);
+        assert_eq!(settings.sidebar_appearance, SidebarAppearance::AgentMark);
         for appearance in SidebarAppearance::ALL {
             settings.sidebar_appearance = appearance;
             settings.save(dir.path()).unwrap();

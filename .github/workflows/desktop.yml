@@ -1,6 +1,7 @@
 name: Desktop
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -15,16 +16,16 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.95.0'
           components: rustfmt, clippy
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - run: cargo fmt --all --check
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
       - name: Verify terminal services started by a background job
         if: runner.os == 'macOS'
         run: python3 scripts/test-macos-service-priority.py target/debug/agency
@@ -49,7 +50,7 @@ jobs:
           assert any(t['name'] == 'ask_user' for t in replies[1]['result']['tools']), replies
       - name: Upload Windows executable
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: agency-windows-x64
           path: target/release/agency.exe

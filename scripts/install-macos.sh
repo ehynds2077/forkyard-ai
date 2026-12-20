@@ -39,15 +39,6 @@ if [[ "$agency_destination" == /Applications/Agency.app ]]; then
         fi
     done
 fi
-agency_iconset="$agency_root/target/macos/Agency.iconset"
-mkdir -p "$agency_iconset"
-for agency_size in 16 32 128 256 512; do
-    sips -z "$agency_size" "$agency_size" assets/agency-icon.png --out "$agency_iconset/icon_${agency_size}x${agency_size}.png" >/dev/null
-    agency_retina=$((agency_size * 2))
-    sips -z "$agency_retina" "$agency_retina" assets/agency-icon.png --out "$agency_iconset/icon_${agency_size}x${agency_size}@2x.png" >/dev/null
-done
-iconutil -c icns "$agency_iconset" -o "$agency_root/target/macos/Agency.icns"
-
 agency_identity="${AGENCY_CODESIGN_IDENTITY:-}"
 if [[ -e "$agency_destination" ]]; then
     agency_existing_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$agency_destination/Contents/Info.plist")"
@@ -78,19 +69,7 @@ mkdir -p "$(dirname "$agency_destination")"
 agency_stage="$(mktemp -d "$(dirname "$agency_destination")/.agency-install.XXXXXXXX")"
 trap 'rm -rf "$agency_stage"' EXIT
 agency_bundle="$agency_stage/Agency.app"
-agency_contents="$agency_bundle/Contents"
-agency_backend="$agency_contents/Helpers/Agency Backend.app"
-mkdir -p "$agency_contents/MacOS" "$agency_contents/Resources" "$agency_backend/Contents/MacOS"
-install -m 755 "$agency_binary" "$agency_backend/Contents/MacOS/agency-backend"
-install -m 644 packaging/macos/Backend-Info.plist "$agency_backend/Contents/Info.plist"
-codesign --force --options runtime --sign "$agency_identity" "$agency_backend"
-codesign --verify --strict "$agency_backend"
-install -m 755 "$agency_binary" "$agency_contents/MacOS/agency"
-printf '%s\n' "$agency_build_info" > "$agency_contents/Resources/agency-build.json"
-install -m 644 packaging/macos/Info.plist "$agency_contents/Info.plist"
-install -m 644 target/macos/Agency.icns "$agency_contents/Resources/Agency.icns"
-codesign --force --sign "$agency_identity" "$agency_bundle"
-codesign --verify --strict --deep "$agency_bundle"
+"$agency_root/scripts/bundle-macos.sh" "$agency_binary" "$agency_bundle" "$agency_identity"
 
 # Keep the top-level bundle (and its Dock aliases) while atomically publishing
 # matching GUI and backend executables, plists and signatures.

@@ -1,32 +1,50 @@
-# Agency
+<p align="center">
+  <img src="assets/agency-icon.png" width="128" alt="">
+</p>
 
-A native desktop app for running several coding agents at once. Each agent works in its own Git worktree, and one dashboard shows which are working, which are finished and which need an answer from you.
+<h1 align="center">Agency</h1>
 
-Agency runs the real command-line tools, with your existing logins: **Codex**, **Claude Code**, **OpenCode**, **Pi** and **Antigravity**. It is written in Rust, with no web view.
+<p align="center">
+  Run several coding agents at once, each in its own Git worktree, and see from one dashboard which of them need you.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ehynds2077/agency-ai/releases/latest"><b>Download for macOS or Windows</b></a> ·
+  <a href="docs/guide.md">Guide</a> ·
+  <a href="docs/architecture.md">Architecture</a>
+</p>
+
+![The dashboard, with agents grouped by whether they need attention, are ready or are working](docs/images/dashboard.png)
+
+Agency runs the real command-line tools, with your existing logins: **Codex**, **Claude Code**, **OpenCode**, **Pi** and **Antigravity**. It is a native app written in Rust, with no web view.
 
 ## What it does
 
-- **Parallel sessions.** Every session gets its own branch and checkout, so agents don't overwrite each other's work.
-- **One dashboard.** Questions, permission requests and errors from every project are in one place, with a count on the macOS Dock icon.
-- **Agents keep running.** They live in a background service, so quitting or updating the app doesn't stop them.
-- **Review changes.** Compare branches file by file, as you would in a pull request.
-- **Merge queue.** Finished work is merged, checked with your tests, pushed and optionally deployed. Conflicts and failing checks go back to the agent that wrote the code.
-- **Todos and commands.** Keep a task list per project, start a session from a todo, and run your dev server or tests from the toolbar.
-- **iPhone companion.** Follow sessions and answer questions from your phone. You build it yourself in Xcode.
+**Agents work in parallel.** Every session gets its own branch and checkout, so agents don't overwrite each other's work. They run in a background service, so quitting or updating the app doesn't stop them.
 
-## Platforms
+**Questions come to you.** When an agent needs a decision, its session moves to the top of the dashboard. Answer when you're ready, and the agent picks up from there.
 
-Agency is early software, and you build it from source.
+![An agent's question, with a box to answer it](docs/images/question.png)
 
-| | |
-| --- | --- |
-| macOS | The main platform |
-| Windows 10 (1809 or later) and 11 | Preview. See [Windows](docs/windows.md) |
-| Linux | Not tested |
+**Review before you merge.** Compare branches file by file, as you would in a pull request.
+
+![The changes an agent made, as a file list and a diff](docs/images/changes.png)
+
+**Land work in order.** The merge queue merges finished work, runs your tests on the result, pushes it and can deploy it. Conflicts and failing checks go back to the agent that wrote the code.
+
+<p align="center"><img src="docs/images/merge-queue.png" width="620" alt="The merge queue, showing two sessions that shipped"></p>
+
+**And also:**
+
+- Keep todos and notes for each project, and start a session from a todo.
+- Save commands such as your dev server or tests, and run them from the toolbar.
+- Follow sessions and answer questions from your iPhone, with a [companion app](ios/README.md) you build in Xcode.
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.95 or later, Git, and at least one agent CLI, installed and signed in:
+Agency is early software. macOS is the main platform, Windows is a preview, and Linux is not tested.
+
+You need Git and at least one agent CLI, installed and signed in:
 
 | Agent | Version |
 | --- | --- |
@@ -36,13 +54,31 @@ You need [Rust](https://rustup.rs) 1.95 or later, Git, and at least one agent CL
 | [Pi](https://github.com/earendil-works/pi) | 1.5.2 or later |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) (`agy`) | 1.5.4 or later |
 
-On macOS you also need Xcode's command line tools (`xcode-select --install`). Then run this from a clean checkout of `main`:
+Then download Agency from the [latest release](https://github.com/ehynds2077/agency-ai/releases/latest).
+
+### macOS
+
+Open the `.dmg` and drag Agency to Applications. It runs on Apple silicon and Intel Macs.
+
+The app is not notarized by Apple yet, so macOS blocks it the first time you open it. Try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. Or run this before you open it:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Agency.app
+```
+
+### Windows
+
+Windows 10 version 1809 or later, or Windows 11. Extract the `.zip` to a folder you want to keep, and open `agency.exe`. It isn't signed, so SmartScreen may warn you: choose **More info → Run anyway**. See [Windows](docs/windows.md) for current limits.
+
+### From source
+
+You need [Rust](https://rustup.rs) 1.95 or later. On macOS you also need Xcode's command line tools (`xcode-select --install`). From a clean checkout of `main`, run:
 
 ```sh
 ./scripts/install-macos.sh
 ```
 
-It builds a release, installs `/Applications/Agency.app`, and adds the `agency` command to `~/.local/bin`. To try Agency without installing it, use `cargo run`.
+It installs `/Applications/Agency.app` and adds the `agency` command to `~/.local/bin`. On Windows, use [the PowerShell script](docs/windows.md#from-source). To try Agency without installing it, use `cargo run`.
 
 ## First session
 
@@ -63,4 +99,4 @@ Agents use your own accounts, so running them uses your plan or API credits.
 
 ## License
 
-MIT
+[MIT](LICENSE)

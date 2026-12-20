@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Downloads for macOS (Apple silicon and Intel) and Windows.
+- The README has screenshots and install steps.
+- A new sidebar design, Agent mark, is the default. The others are in Settings › View.
+
 ## 0.1.0
 
 The first public release.

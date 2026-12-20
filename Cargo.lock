@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "agency-agents"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agency-core",
  "anyhow",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "agency-backend"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agency-agents",
  "agency-core",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "agency-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "agency-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agency-agents",
  "agency-backend",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "agency-git"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agency-core",
  "anyhow",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "agency-menubar"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agency-protocol",
  "anyhow",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "agency-pairing"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "hkdf",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "agency-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agency-agents",
  "agency-core",
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "agency-session-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "agency-agents",
  "agency-core",

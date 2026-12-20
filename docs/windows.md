@@ -2,12 +2,16 @@
 
 Windows support is a preview. It has automated checks, but has had little use on a real PC.
 
-You need Windows 10 version 1809 or later, or Windows 11, with:
+You need Windows 10 version 1809 or later, or Windows 11, with Git for Windows and an agent CLI, installed and signed in under the same Windows account.
+
+Download the `.zip` from the [latest release](https://github.com/ehynds2077/agency-ai/releases/latest), extract it to a folder you want to keep, and open `agency.exe`. To update, quit Agency and replace the file.
+
+## From source
+
+You also need:
 
 - Rust with the MSVC toolchain
 - Visual Studio Build Tools, with the **Desktop development with C++** workload
-- Git for Windows
-- An agent CLI, installed and signed in under the same Windows account
 
 From PowerShell, in the checkout:
 

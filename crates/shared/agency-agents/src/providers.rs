@@ -326,6 +326,8 @@ pub fn shell_quote(value: &str) -> String {
 mod platform_tests {
     use super::*;
 
+    // Windows has no login shell to ask.
+    #[cfg(not(windows))]
     #[test]
     fn login_path_is_read_between_markers() {
         let output = "Welcome!\n__M__/opt/homebrew/bin:/Users/me/.cargo/bin:relative__M__";

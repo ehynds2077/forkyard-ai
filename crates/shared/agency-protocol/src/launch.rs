@@ -149,8 +149,12 @@ fn pin_packaged_backend(root: &Path, source_bundle: &Path) -> Result<PathBuf> {
         let copy = staging.path().join("Agency Backend.app");
         // Keep the install-time signature, including the sealed plist and resources.
         // Publish the complete bundle at once so interrupted copies can be retried.
+        // A downloaded app's copy must not be quarantined: macOS already checked the
+        // app it comes from, and would refuse to start this one in the background.
         ensure!(
             Command::new("/usr/bin/ditto")
+                // On its own, --noqtn still copies the mark as an extended attribute.
+                .args(["--noqtn", "--noextattr"])
                 .arg(source_bundle)
                 .arg(&copy)
                 .status()?
@@ -231,7 +235,22 @@ mod tests {
                 .success()
         );
 
+        // As a browser marks a downloaded app.
+        assert!(
+            Command::new("/usr/bin/xattr")
+                .args(["-wr", "com.apple.quarantine", "0083;00000000;Safari;"])
+                .arg(&helper)
+                .status()?
+                .success()
+        );
+
         let pinned = pin_executable(&workspace, &gui, "backend")?;
+        let attributes = Command::new("/usr/bin/xattr")
+            .arg("-r")
+            .arg(&workspace)
+            .output()?;
+        assert!(attributes.status.success());
+        assert!(!String::from_utf8_lossy(&attributes.stdout).contains("quarantine"));
         assert_eq!(fs::read(&pinned)?, fs::read(&binary)?);
         assert!(
             Command::new("/usr/bin/codesign")
