@@ -1,22 +1,22 @@
 <p align="center">
-  <img src="assets/agency-icon.png" width="128" alt="">
+  <img src="assets/forkyard-icon.png" width="128" alt="">
 </p>
 
-<h1 align="center">Agency</h1>
+<h1 align="center">Forkyard</h1>
 
 <p align="center">
   Run several coding agents at once, each in its own Git worktree, and see from one dashboard which of them need you.
 </p>
 
 <p align="center">
-  <a href="https://github.com/ehynds2077/agency-ai/releases/latest"><b>Download for macOS or Windows</b></a> ·
+  <a href="https://github.com/ehynds2077/forkyard-ai/releases/latest"><b>Download for macOS or Windows</b></a> ·
   <a href="docs/guide.md">Guide</a> ·
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-![The dashboard, with agents grouped by whether they need attention, are ready or are working](docs/images/dashboard.png)
+![The dashboard, with the sessions that are waiting for you listed first and the working ones after them](docs/images/dashboard.png)
 
-Agency runs the real command-line tools, with your existing logins: **Codex**, **Claude Code**, **OpenCode**, **Pi** and **Antigravity**. It is a native app written in Rust, with no web view.
+Forkyard runs the real command-line tools, with your existing logins: **Codex**, **Claude Code**, **OpenCode**, **Pi** and **Antigravity**. It is a native app written in Rust, with no web view.
 
 ## What it does
 
@@ -42,7 +42,7 @@ Agency runs the real command-line tools, with your existing logins: **Codex**, *
 
 ## Install
 
-Agency is early software. macOS is the main platform, Windows is a preview, and Linux is not tested.
+Forkyard is early software. macOS is the main platform, Windows is a preview, and Linux is not tested.
 
 You need Git and at least one agent CLI, installed and signed in:
 
@@ -54,21 +54,21 @@ You need Git and at least one agent CLI, installed and signed in:
 | [Pi](https://github.com/earendil-works/pi) | 1.5.2 or later |
 | [Antigravity CLI](https://antigravity.google/docs/cli/reference/) (`agy`) | 1.5.4 or later |
 
-Then download Agency from the [latest release](https://github.com/ehynds2077/agency-ai/releases/latest).
+Then download Forkyard from the [latest release](https://github.com/ehynds2077/forkyard-ai/releases/latest).
 
 ### macOS
 
-Open the `.dmg` and drag Agency to Applications. It runs on Apple silicon and Intel Macs.
+Open the `.dmg` and drag Forkyard to Applications. It runs on Apple silicon and Intel Macs.
 
 The app is not notarized by Apple yet, so macOS blocks it the first time you open it. Try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. Or run this before you open it:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/Agency.app
+xattr -dr com.apple.quarantine /Applications/Forkyard.app
 ```
 
 ### Windows
 
-Windows 10 version 1809 or later, or Windows 11. Extract the `.zip` to a folder you want to keep, and open `agency.exe`. It isn't signed, so SmartScreen may warn you: choose **More info → Run anyway**. See [Windows](docs/windows.md) for current limits.
+Windows 10 version 1809 or later, or Windows 11. Extract the `.zip` to a folder you want to keep, and open `forkyard.exe`. It isn't signed, so SmartScreen may warn you: choose **More info → Run anyway**. See [Windows](docs/windows.md) for current limits.
 
 ### From source
 
@@ -78,7 +78,7 @@ You need [Rust](https://rustup.rs) 1.95 or later. On macOS you also need Xcode's
 ./scripts/install-macos.sh
 ```
 
-It installs `/Applications/Agency.app` and adds the `agency` command to `~/.local/bin`. On Windows, use [the PowerShell script](docs/windows.md#from-source). To try Agency without installing it, use `cargo run`.
+It installs `/Applications/Forkyard.app` and adds the `forkyard` command to `~/.local/bin`. On Windows, use [the PowerShell script](docs/windows.md#from-source). To try Forkyard without installing it, use `cargo run`.
 
 ## First session
 
@@ -90,7 +90,7 @@ Agents use your own accounts, so running them uses your plan or API credits.
 
 ## Documentation
 
-- [Using Agency](docs/guide.md): sessions, worktrees, questions, todos, commands and settings
+- [Using Forkyard](docs/guide.md): sessions, worktrees, questions, todos, commands and settings
 - [Merge queue](docs/merge-queue.md): landing and deploying agents' work
 - [Windows](docs/windows.md): setup and current limits
 - [iPhone companion](ios/README.md): building, pairing and notifications

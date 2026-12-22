@@ -28,23 +28,23 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
       - name: Verify terminal services started by a background job
         if: runner.os == 'macOS'
-        run: python3 scripts/test-macos-service-priority.py target/debug/agency
+        run: python3 scripts/test-macos-service-priority.py target/debug/forkyard
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build Windows desktop
         if: runner.os == 'Windows'
-        run: cargo build --release --locked -p agency-desktop --bin agency
+        run: cargo build --release --locked -p forkyard-desktop --bin forkyard
       - name: Verify release GUI binary still serves stdio MCP
         if: runner.os == 'Windows'
         shell: python
         run: |
           import json, os, subprocess
-          env = dict(os.environ, AGENCY_CONTROL_ADDR='127.0.0.1:1', AGENCY_CONTROL_TOKEN='fixture', AGENCY_ROLE='worker')
+          env = dict(os.environ, FORKYARD_CONTROL_ADDR='127.0.0.1:1', FORKYARD_CONTROL_TOKEN='fixture', FORKYARD_ROLE='worker')
           requests = [
               {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2025-11-25'}},
               {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
               {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
           ]
-          result = subprocess.run(['target/release/agency.exe', '--mcp'], input=''.join(json.dumps(r)+'\n' for r in requests), text=True, capture_output=True, env=env, check=True, timeout=15)
+          result = subprocess.run(['target/release/forkyard.exe', '--mcp'], input=''.join(json.dumps(r)+'\n' for r in requests), text=True, capture_output=True, env=env, check=True, timeout=15)
           replies = [json.loads(line) for line in result.stdout.splitlines()]
           assert replies[0]['result']['protocolVersion'] == '2025-11-25', replies
           assert any(t['name'] == 'ask_user' for t in replies[1]['result']['tools']), replies
@@ -52,6 +52,6 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
-          name: agency-windows-x64
-          path: target/release/agency.exe
+          name: forkyard-windows-x64
+          path: target/release/forkyard.exe
           if-no-files-found: error

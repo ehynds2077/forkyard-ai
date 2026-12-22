@@ -2,13 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>dev.agency.backend</string>
-    <key>CFBundleName</key><string>Agency Backend</string>
-    <key>CFBundleExecutable</key><string>agency-backend</string>
+    <key>CFBundleIdentifier</key><string>ai.forkyard.backend</string>
+    <key>CFBundleName</key><string>Forkyard Backend</string>
+    <key>CFBundleExecutable</key><string>forkyard-backend</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>
-    <key>NSLocalNetworkUsageDescription</key><string>Let your devices connect to the Agency backend on your local network.</string>
-    <key>NSBonjourServices</key><array><string>_agency._tcp</string></array>
+    <key>NSLocalNetworkUsageDescription</key><string>Let your devices connect to the Forkyard backend on your local network.</string>
+    <key>NSBonjourServices</key><array><string>_forkyard._tcp</string></array>
 </dict>
 </plist>

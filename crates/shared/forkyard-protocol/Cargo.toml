@@ -1,0 +1,22 @@
+[package]
+name = "forkyard-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+forkyard-core.workspace = true
+forkyard-agents.workspace = true
+forkyard-git.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tempfile.workspace = true
+base64 = "0.22"
+sha2 = "0.10"
+alacritty_terminal = { version = "0.26.0", features = ["serde"] }
+
+[lints]
+workspace = true

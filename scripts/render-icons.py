@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Draw the Agency icon: three pixel critters on a navy tile.
+"""Render the Forkyard icons from the artwork exported from the design file.
 
-The sprites and palette below are the source of truth. Edit them, then run
-`python3 scripts/render-icons.py` from the repository root. It needs
-`rsvg-convert` (`brew install librsvg`) and writes:
+`assets/icon/tile.svg` is the source: a forklift carrying a crate on a graphite
+tile that fills its 1024px box. To change the icon, export the tile again over
+that file, then run `python3 scripts/render-icons.py` from the repository root.
+It needs `rsvg-convert` (`brew install librsvg`) and writes:
 
-  assets/agency-icon.svg      vector master of the macOS icon
-  assets/agency-icon.png      macOS app and Dock icon, 1024px with transparent margins
-  assets/agency-mark.png      the tile alone, for the brand mark inside the app
-  assets/agency-icon-ios.png  opaque, full-bleed iOS companion icon, also copied
-                              into the companion's asset catalog
+  assets/forkyard-icon.svg      vector master of the macOS icon
+  assets/forkyard-icon.png      macOS app and Dock icon, 1024px with transparent margins
+  assets/forkyard-icon-ios.png  opaque, full-bleed iOS companion icon, also copied
+                                into the companion's asset catalog
 """
-import math
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -20,150 +20,55 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "assets"
-IOS_APP_ICON = ROOT / "ios/AgencyCompanion/Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+TILE = ASSETS / "icon/tile.svg"
+IOS_APP_ICON = ROOT / "ios/ForkyardCompanion/Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
 
-# One character per pixel; "." is empty and "X" takes the critter's body colour.
-SHADES = [
-    "..XXXXXX..",
-    ".XXXXXXXX.",
-    ".XXXXXXXX.",
-    "SSSSSSSSSS",
-    ".SwSXXSwS.",
-    ".XSSXXSSX.",
-    ".XXXXXXXX.",
-    ".XXXXXXXX.",
-    ".XXXXXXXX.",
-    ".XXXXXXXX.",
-    "..X....X..",
-    "..X....X..",
-]
-PROPELLER = [
-    ".RRRkkBBB.",
-    "....kk....",
-    "...RRBB...",
-    "..YYYYYY..",
-    ".XXXXXXXX.",
-    ".XeXXeXXX.",
-    ".XeXXeXXX.",
-    ".XXXXXXXX.",
-    "..XXXXXX..",
-    "...XXXX...",
-    "..XX..XX..",
-]
-HEADPHONES = [
-    ".....hhhhhh.....",
-    "....h......h....",
-    "...h..XXXX..h...",
-    "..h.XXXXXXXX.h..",
-    ".hhXXXXXXXXXXhh.",
-    ".hgXXXXXXXXXXgh.",
-    ".hhXXXeXXXXeXhh.",
-    ".hhXXXeXXXXeXhh.",
-    "..XXXXXXXXXXXX..",
-    "..XXXXXXXXXXXX..",
-    "...XX......XX...",
-]
-PALETTE = {
-    "e": "#0b1536",  # eyes
-    "S": "#0b1022",  # sunglasses
-    "w": "#ffffff",  # lens glint
-    "R": "#ff6b6b",  # beanie: red and blue propeller, yellow band, hub
-    "B": "#3f7bff",
-    "Y": "#ffd23d",
-    "k": "#2a3354",
-    "h": "#ff7eb0",  # headphones
-    "g": "#ffd0e3",  # ear cup shine
-}
-
-# macOS icon grid: a 1024 canvas with an 824 tile at (100, 100).
-CELL = 22  # one sprite pixel
-GANG = [  # sprite, body colour, centre x, feet y
-    (SHADES, "#a9c7ff", 316, 584),
-    (HEADPHONES, "#5a8cff", 700, 584),
-    (PROPELLER, "#eef3ff", 512, 800),
-]
-TILE_TOP, TILE_BOTTOM = "#1b2c66", "#0b1536"
+# macOS draws an app's tile 824px wide in a 1024px canvas, over a soft shadow.
+MARGIN = 100
+SIDE = 1024 - 2 * MARGIN
 
 
-def squircle(cx=512, cy=512, half=412, n=5.0, steps=720):
-    points = []
-    for i in range(steps):
-        t = 2 * math.pi * i / steps
-        c, s = math.cos(t), math.sin(t)
-        x = cx + half * math.copysign(abs(c) ** (2 / n), c)
-        y = cy + half * math.copysign(abs(s) ** (2 / n), s)
-        points.append(f"{x:.1f},{y:.1f}")
-    return "M" + " L".join(points) + " Z"
+def parts(tile):
+    """The opening tag's attributes and the body of the exported SVG."""
+    found = re.fullmatch(r"\s*<svg\b([^>]*)>(.*)</svg>\s*", tile, re.S)
+    if not found:
+        sys.exit(f"{TILE}: expected one <svg> element")
+    return found.group(1), found.group(2)
 
 
-def runs(row):
-    c = 0
-    while c < len(row):
-        start, ch = c, row[c]
-        while c < len(row) and row[c] == ch:
-            c += 1
-        if ch != ".":
-            yield start, c - start, ch
-
-
-def critter(rows, body, cx, feet):
-    colours = {**PALETTE, "X": body}
-    x0 = cx - max(map(len, rows)) * CELL / 2
-    y0 = feet - len(rows) * CELL
-    out = [
-        f'<rect x="{cx - 4 * CELL:.1f}" y="{feet + CELL * 0.25:.1f}" width="{8 * CELL:.1f}" '
-        f'height="{CELL * 0.45:.1f}" fill="#030817" opacity="0.55"/>'
-    ]
-    for r, row in enumerate(rows):
-        for c, n, ch in runs(row):
-            # The half-unit overlap hides hairline seams between runs.
-            out.append(
-                f'<rect x="{x0 + c * CELL:.1f}" y="{y0 + r * CELL:.1f}" width="{n * CELL + 0.5:.1f}" '
-                f'height="{CELL + 0.5:.1f}" fill="{colours[ch]}"/>'
-            )
-    return "".join(out)
-
-
-def svg(kind):
-    """kind is "macos" (full canvas), "mark" (tile only) or "ios" (square, full-bleed)."""
-    gang = "".join(critter(*member) for member in GANG)
-    view = "0 0 1024 1024" if kind == "macos" else "100 100 824 824"
+def macos(tile):
+    attributes, body = parts(tile)
+    # The export names its XLink namespace, and the body's references need it.
+    namespaces = " ".join(re.findall(r'xmlns(?::\w+)?="[^"]*"', attributes))
     # sRGB filtering avoids banding in the dark gradient.
-    defs = f"""
+    return f"""<svg {namespaces} viewBox="0 0 1024 1024" width="1024" height="1024">
+<defs>
   <filter id="shadow" color-interpolation-filters="sRGB" x="-20%" y="-20%" width="140%" height="140%">
     <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
     <feOffset dy="12"/>
     <feComponentTransfer><feFuncA type="linear" slope="0.4"/></feComponentTransfer>
     <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
   </filter>
-  <linearGradient id="tile" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
-    <stop offset="0" stop-color="{TILE_TOP}"/><stop offset="1" stop-color="{TILE_BOTTOM}"/>
-  </linearGradient>
-  <linearGradient id="rim" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
-    <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
-    <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.02"/>
-    <stop offset="1" stop-color="#ffffff" stop-opacity="0.064"/>
-  </linearGradient>"""
-    if kind == "ios":
-        # iOS applies its own corner mask.
-        body = f'<rect x="100" y="100" width="824" height="824" fill="url(#tile)"/>{gang}'
-    else:
-        tile = squircle()
-        shadow = ' filter="url(#shadow)"' if kind == "macos" else ""
-        defs += f'\n  <clipPath id="tileClip"><path d="{tile}"/></clipPath>'
-        body = (
-            f'<path d="{tile}" fill="url(#tile)"{shadow}/>\n'
-            f'<g clip-path="url(#tileClip)">{gang}</g>\n'
-            f'<path d="{tile}" fill="none" stroke="url(#rim)" stroke-width="4"/>'
-        )
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view}" width="1024" height="1024">\n'
-        f"<defs>{defs}\n</defs>\n{body}\n</svg>\n"
-    )
+</defs>
+<g filter="url(#shadow)">
+<svg x="{MARGIN}" y="{MARGIN}" width="{SIDE}" height="{SIDE}" viewBox="0 0 1024 1024" fill="none">{body}</svg>
+</g>
+</svg>
+"""
 
 
-def render(source, target, size):
-    subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), "-o", str(target), str(source)], check=True)
+def ios(tile):
+    """iOS applies its own corner mask, so the tile's face runs to every edge
+    and its rounded rim is left out."""
+    face = re.search(r'<use [^>]*fill="(url\(#[^"]+\))"', tile)
+    rim = re.compile(r'<path id="Edge"[^>]*/>\s*<g id="Graphite">.*?</g>', re.S)
+    if not face or not rim.search(tile):
+        sys.exit(f"{TILE}: expected the Edge path and the Graphite group of the tile")
+    return rim.sub(f'<rect width="1024" height="1024" fill="{face.group(1)}"/>', tile, count=1)
+
+
+def render(source, target):
+    subprocess.run(["rsvg-convert", "-w", "1024", "-h", "1024", "-o", str(target), str(source)], check=True)
 
 
 def require_opaque(path):
@@ -175,17 +80,17 @@ def require_opaque(path):
 def main():
     if shutil.which("rsvg-convert") is None:
         sys.exit("rsvg-convert not found: brew install librsvg")
-    master = ASSETS / "agency-icon.svg"
-    master.write_text(svg("macos"))
-    render(master, ASSETS / "agency-icon.png", 1024)
+    tile = TILE.read_text()
+    master = ASSETS / "forkyard-icon.svg"
+    master.write_text(macos(tile))
+    render(master, ASSETS / "forkyard-icon.png")
     with tempfile.TemporaryDirectory() as scratch:
-        for kind, name, size in [("mark", "agency-mark.png", 256), ("ios", "agency-icon-ios.png", 1024)]:
-            source = pathlib.Path(scratch) / f"{kind}.svg"
-            source.write_text(svg(kind))
-            render(source, ASSETS / name, size)
-    require_opaque(ASSETS / "agency-icon-ios.png")
-    shutil.copyfile(ASSETS / "agency-icon-ios.png", IOS_APP_ICON)
-    print("Rendered the Agency icons into assets/")
+        source = pathlib.Path(scratch) / "ios.svg"
+        source.write_text(ios(tile))
+        render(source, ASSETS / "forkyard-icon-ios.png")
+    require_opaque(ASSETS / "forkyard-icon-ios.png")
+    shutil.copyfile(ASSETS / "forkyard-icon-ios.png", IOS_APP_ICON)
+    print("Rendered the Forkyard icons into assets/")
 
 
 if __name__ == "__main__":

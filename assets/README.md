@@ -1,31 +1,38 @@
-# Agency app icon
+# Forkyard artwork
 
-The icon is three pixel critters on a navy tile: one in sunglasses, one in a
-propeller beanie, and one in headphones. `scripts/render-icons.py` draws it, and
-its sprites and palette are the source of truth.
+Everything here is exported from the Forkyard design file, apart from the fonts
+and the Lucide icons.
 
-To change the icon, edit the script and run `python3 scripts/render-icons.py`
-from the repository root. It needs `rsvg-convert` (`brew install librsvg`) and
-rewrites these files:
+## App icon
 
-- `agency-icon.svg`: vector master of the macOS icon.
-- `agency-icon.png`: the 1024×1024 macOS app and Dock icon, with transparent
-  margins. The app embeds it, and the installer and Preview build their ICNS
-  from it.
-- `agency-mark.png`: the tile alone, without margins or shadow. It is the brand
-  mark in the sidebar header, welcome screen, and settings.
-- `agency-icon-ios.png`: the opaque, full-bleed 1024×1024 iOS companion icon. iOS
+The icon is a forklift carrying a crate, on a graphite tile. `icon/tile.svg` is
+the export of the tile, which fills its 1024px box. To change the icon, export
+the tile again over that file and run `python3 scripts/render-icons.py` from the
+repository root. It needs `rsvg-convert` (`brew install librsvg`) and rewrites
+these files:
+
+- `forkyard-icon.svg`: vector master of the macOS icon.
+- `forkyard-icon.png`: the 1024×1024 macOS app and Dock icon, with transparent
+  margins and a shadow. The app embeds it, and the installer and Preview build
+  their ICNS from it.
+- `forkyard-icon-ios.png`: the opaque, full-bleed 1024×1024 iOS companion icon. iOS
   applies its own corner mask. The script also copies it to the asset catalog's
   `AppIcon.png`.
 
-## Sidebar artwork
+## In the window
 
-The sidebar designs are drawn in Figma. The Dashboard icon shares the mint spinner
-with project and session rows.
-The PNGs in `sidebar/` are 4× exports of the individual figures, header mark,
-status indicators and Lucide icons. To refresh a PNG, export its SVG from Figma
-and run `rsvg-convert -z 4 -o name.png name.svg`. The display sizes are in
-`crates/agency-desktop/src/app/sidebar/agents/art.rs`.
+- `logo/`: the forklift mark for the sidebar header, dialogs and Settings, as SVG
+  exports and 4× PNGs. Its yellow is deeper in the Day shift, so there are two.
+- `factory/`: the factory floor on the dashboard and at the foot of the sidebar,
+  at 2×. The background has a night and a day sky. Every other file is one
+  thing that moves or blinks, and `crates/forkyard-desktop/src/shared/factory.rs`
+  says where each one goes and how it moves.
+- `agents/`: the three pixel figures that stand for agents, at 6×.
+- `icons/`: Lucide icons at 4×, with their license.
+- `fonts/`: Geist for text and IBM Plex Mono for labels, counts and code, each
+  with its license.
 
-The sidebar uses the Geist and Space Grotesk variable fonts from Google Fonts.
-The font and Lucide licenses are in `sidebar/` alongside the assets.
+To refresh a PNG, export its SVG from the design file and run
+`rsvg-convert -z 4 -o name.png name.svg` (`-z 6` for the figures, `-z 2` for the
+factory). The sizes
+they are drawn at are in `crates/forkyard-desktop/src/shared/art.rs`.

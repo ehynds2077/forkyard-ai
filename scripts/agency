@@ -1,3 +1,0 @@
-#!/bin/sh
-# Agency CLI launcher
-exec /Applications/Agency.app/Contents/MacOS/agency "$@"

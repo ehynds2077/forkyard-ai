@@ -1,7 +1,7 @@
 # Coding-agent adapters
 
 Every supported agent implements `AgentAdapter` in its own module under
-`crates/shared/agency-agents/src/adapters/`. `mod.rs` defines the contract, shared launch
+`crates/shared/forkyard-agents/src/adapters/`. `mod.rs` defines the contract, shared launch
 setup, and registry. Codex, Claude, OpenCode, Pi, and Antigravity each own their CLI arguments,
 configuration, hooks or extensions, native event decoding, transcript discovery,
 and transcript parsing. Provider-specific settings encoding also belongs there.
@@ -10,8 +10,8 @@ The registry drives the desktop picker, manager `create_session` schema, launch
 selection, event decoding, and Windows npm launcher resolution. These consumers
 must not grow their own provider lists or parse provider payloads.
 
-The rest of Agency asks an adapter instead of checking which agent it has. The
-adapter answers how to update its CLI (`update_command`), whether Agency turns
+The rest of Forkyard asks an adapter instead of checking which agent it has. The
+adapter answers how to update its CLI (`update_command`), whether Forkyard turns
 off its own update prompt (`hides_update_prompt`), what to set up in the user's
 own configuration before a launch (`prepare`), whether its pane is drawn smaller
 (`terminal_size_offset`), whether a pasted image path attaches the image
@@ -21,7 +21,7 @@ Add a question to the trait before adding a check for one agent anywhere else.
 
 ## Adding an agent
 
-1. Add a persisted `Provider` variant and label in `crates/shared/agency-core/src/session.rs`.
+1. Add a persisted `Provider` variant and label in `crates/shared/forkyard-core/src/session.rs`.
    Preserve existing serialized names and aliases.
 2. Create `adapters/<agent>.rs`, implement `AgentAdapter`, and register it in
    `adapters/mod.rs`. Keep generated hook/plugin/extension source in that module.
@@ -35,7 +35,7 @@ Add a question to the trait before adding a check for one agent anywhere else.
 The required methods cover executable discovery, Windows npm packages, literal
 prompt arguments, session-local launch setup, hook decoding, transcript discovery,
 and transcript decoding. `launch` supplies the working folder, hook inbox, session
-identity, and revocable Agency control credentials before calling
+identity, and revocable Forkyard control credentials before calling
 `configure_launch`. Keep credentials out of argv. Change the user's own
 configuration of an agent only in `prepare`, and only for what a launch cannot
 give one session.
@@ -57,7 +57,7 @@ launch configuration.
 | Tool activity | Normalize call IDs, arguments, results, failure and output updates | Tool display and journal |
 | Waiting for input | Emit `NeedsInput` and resume events | Attention state; terminal UI for native PTY dialogs |
 | Failures | Emit `Error` for unrecovered failures | Error display and reconnect policy |
-| Coordination | Pass the session's control address and token to the agent's shell | The `agency` commands, authorization, manager operations, durable questions and answers |
+| Coordination | Pass the session's control address and token to the agent's shell | The `forkyard` commands, authorization, manager operations, durable questions and answers |
 | Input / stop / resize | Use the appropriate transport | PTY paste, keystrokes, process supervision, terminal rendering |
 
 The shared observer uses `transcript_path` on every hook, including late events
@@ -67,18 +67,18 @@ stable message IDs prevent duplicate chat rows when reconnecting.
 
 PTY providers reuse the complete existing process/input/observation path without
 changes to the supervisor. A provider with a distinct RPC protocol also needs its
-own transport module, as Codex has in `crates/agency-session-host/src/codex/`.
+own transport module, as Codex has in `crates/forkyard-session-host/src/codex/`.
 Codex's app-server currently supports inline native approvals/questions and input
 receipts. PTY providers answer native dialogs in Agent → Terminal and use
-`agency ask-user` for durable replies; the contract does not pretend those protocols
+`forkyard ask-user` for durable replies; the contract does not pretend those protocols
 have identical features.
 
 ## MCP server scopes
 
-Agency can keep an MCP server out of every project but the ones you list. It
+Forkyard can keep an MCP server out of every project but the ones you list. It
 reads the lists from its workspace's `settings.json` each time it starts or
 reconnects an agent. On macOS the production file is
-`~/Library/Application Support/Agency/settings.json`.
+`~/Library/Application Support/Forkyard/settings.json`.
 
 ```json
 {
@@ -96,11 +96,11 @@ reconnects an agent. On macOS the production file is
 
 The first level names the agent: `codex` or `claude`. Under it, each server is
 listed by the name that agent knows it by (`codex mcp list`, `claude mcp list`),
-with the absolute primary source folder of each Agency project it belongs to.
+with the absolute primary source folder of each Forkyard project it belongs to.
 The same rule applies to agents in the source folder and in its linked
-worktrees. A server with an empty list is off in every Agency project.
+worktrees. A server with an empty list is off in every Forkyard project.
 
-Agency never edits an agent's own configuration for this. It tells the CLI as
+Forkyard never edits an agent's own configuration for this. It tells the CLI as
 it starts, so what it can do depends on the CLI:
 
 | Agent | In a listed project | Everywhere else |
@@ -109,7 +109,7 @@ it starts, so what it can do depends on the CLI:
 | Claude Code | Left as Claude Code has it | Refused, so it never starts |
 
 With Codex you can therefore set a server's `enabled` flag to `false` in
-`config.toml` and have it only in its Agency projects. To use it in a
+`config.toml` and have it only in its Forkyard projects. To use it in a
 standalone session, run `codex -c mcp_servers.design-tools.enabled=true`.
 A name that Codex's `config.toml` does not define is skipped, because Codex
 refuses to start when told about one. Claude Code ignores a name it does not have.
@@ -129,7 +129,7 @@ npm install -g @earendil-works/pi-coding-agent
 pi
 ```
 
-Agency loads a session-local JavaScript extension with `--extension`. It appends coordination instructions, and forwards native lifecycle,
+Forkyard loads a session-local JavaScript extension with `--extension`. It appends coordination instructions, and forwards native lifecycle,
 tool, and UI-prompt events into the hook inbox. Completed message text comes from
 Pi's durable session transcript. Native dialogs and streaming model text remain
 available in Pi's embedded terminal. The saved absolute session-file path is used
@@ -137,7 +137,7 @@ with `--session` on reconnect, including sessions created by Pi's own new/resume
 commands. Pi keeps its normal model selection, credentials, tools, and permissions.
 
 `agent_end` and `turn_end` are intermediate boundaries. Only `agent_settled` marks
-completion; retries or queued follow-ups must not make Agency report idle early.
+completion; retries or queued follow-ups must not make Forkyard report idle early.
 Model errors are reported after settlement, so a recovered retry does not fail the
 session. Hook files are atomically published with restrictive permissions and a
 sequence number; large tool payloads are bounded to the observer's size limit.
@@ -149,16 +149,16 @@ and [CLI contract](https://github.com/earendil-works/pi/blob/main/packages/codin
 ## Antigravity CLI
 
 Install and sign in to `agy` before selecting **Antigravity** in New session.
-Agency uses Antigravity CLI 1.5.4 or later for native hook event names and tool
-call IDs. Agency loads the hook and rule configuration from a stable
+Forkyard uses Antigravity CLI 1.5.4 or later for native hook event names and tool
+call IDs. Forkyard loads the hook and rule configuration from a stable
 directory for each session. Antigravity remembers that directory along with the
-conversation ID, which Agency uses to reconnect.
+conversation ID, which Forkyard uses to reconnect.
 
 Native hooks track model and tool activity. The `Stop` hook signals completion
-after the CLI reports that background work has settled. Agency Chat reads user
+after the CLI reports that background work has settled. Forkyard Chat reads user
 and assistant messages from the conversation transcript. Respond to Antigravity
-permission and setup prompts in **Agent → Terminal**. Agency questions go through
-`agency ask-user` in the agent's shell.
+permission and setup prompts in **Agent → Terminal**. Forkyard questions go through
+`forkyard ask-user` in the agent's shell.
 
 See [Antigravity hooks](https://antigravity.google/docs/hooks) and the
 [CLI reference](https://antigravity.google/docs/cli/reference/).
@@ -168,7 +168,7 @@ See [Antigravity hooks](https://antigravity.google/docs/hooks) and the
 ```sh
 cargo test --locked --workspace
 # Executes the exact generated Pi extension against a Node fixture, for both roles:
-cargo test --locked -p agency-agents pi_extension -- --ignored
+cargo test --locked -p forkyard-agents pi_extension -- --ignored
 ```
 
 Rust tests cover all providers' launch/resume behavior, prompt and credential

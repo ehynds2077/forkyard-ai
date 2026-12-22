@@ -154,170 +154,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "agency-agents"
-version = "0.1.1"
-dependencies = [
- "agency-core",
- "anyhow",
- "indexmap",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "agency-backend"
-version = "0.1.1"
-dependencies = [
- "agency-agents",
- "agency-core",
- "agency-git",
- "agency-pairing",
- "agency-protocol",
- "agency-session-host",
- "alacritty_terminal",
- "anyhow",
- "async-dnssd",
- "base64 0.22.1",
- "mdns-sd",
- "nix",
- "rcgen",
- "reqwest",
- "ring",
- "rustls",
- "security-framework",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tungstenite",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "agency-core"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "agency-desktop"
-version = "0.1.1"
-dependencies = [
- "agency-agents",
- "agency-backend",
- "agency-core",
- "agency-git",
- "agency-menubar",
- "agency-protocol",
- "agency-session-host",
- "alacritty_terminal",
- "anyhow",
- "dirs",
- "eframe",
- "egui",
- "egui_tiles",
- "fs2",
- "image",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "open",
- "png",
- "rfd",
- "serde",
- "serde_json",
- "tempfile",
- "url",
- "uuid",
- "vt100",
- "walkdir",
- "winit",
-]
-
-[[package]]
-name = "agency-git"
-version = "0.1.1"
-dependencies = [
- "agency-core",
- "anyhow",
- "serde",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "agency-menubar"
-version = "0.1.1"
-dependencies = [
- "agency-protocol",
- "anyhow",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "serde_json",
-]
-
-[[package]]
-name = "agency-pairing"
-version = "0.1.1"
-dependencies = [
- "aes-gcm",
- "hkdf",
- "hmac",
- "rand 0.8.8",
- "sha2",
- "spake2",
- "zeroize",
-]
-
-[[package]]
-name = "agency-protocol"
-version = "0.1.1"
-dependencies = [
- "agency-agents",
- "agency-core",
- "agency-git",
- "alacritty_terminal",
- "anyhow",
- "base64 0.22.1",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "agency-session-host"
-version = "0.1.1"
-dependencies = [
- "agency-agents",
- "agency-core",
- "agency-protocol",
- "alacritty_terminal",
- "anyhow",
- "nix",
- "portable-pty",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tungstenite",
- "uuid",
-]
-
-[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1618,6 +1454,170 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+
+[[package]]
+name = "forkyard-agents"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "forkyard-core",
+ "indexmap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "forkyard-backend"
+version = "0.2.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "async-dnssd",
+ "base64 0.22.1",
+ "forkyard-agents",
+ "forkyard-core",
+ "forkyard-git",
+ "forkyard-pairing",
+ "forkyard-protocol",
+ "forkyard-session-host",
+ "mdns-sd",
+ "nix",
+ "rcgen",
+ "reqwest",
+ "ring",
+ "rustls",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tungstenite",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "forkyard-core"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "forkyard-desktop"
+version = "0.2.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "dirs",
+ "eframe",
+ "egui",
+ "egui_tiles",
+ "forkyard-agents",
+ "forkyard-backend",
+ "forkyard-core",
+ "forkyard-git",
+ "forkyard-menubar",
+ "forkyard-protocol",
+ "forkyard-session-host",
+ "fs2",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "open",
+ "png",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "url",
+ "uuid",
+ "vt100",
+ "walkdir",
+ "winit",
+]
+
+[[package]]
+name = "forkyard-git"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "forkyard-core",
+ "serde",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "forkyard-menubar"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "forkyard-protocol",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "serde_json",
+]
+
+[[package]]
+name = "forkyard-pairing"
+version = "0.2.0"
+dependencies = [
+ "aes-gcm",
+ "hkdf",
+ "hmac",
+ "rand 0.8.8",
+ "sha2",
+ "spake2",
+ "zeroize",
+]
+
+[[package]]
+name = "forkyard-protocol"
+version = "0.2.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "base64 0.22.1",
+ "forkyard-agents",
+ "forkyard-core",
+ "forkyard-git",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "forkyard-session-host"
+version = "0.2.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "forkyard-agents",
+ "forkyard-core",
+ "forkyard-protocol",
+ "nix",
+ "portable-pty",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tungstenite",
+ "uuid",
+]
 
 [[package]]
 name = "form_urlencoded"

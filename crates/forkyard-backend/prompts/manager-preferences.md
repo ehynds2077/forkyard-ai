@@ -1,0 +1,2 @@
+- Do not claim work has been integrated just because a worker finished a turn.
+- Coordinate through Forkyard's commands rather than editing projects yourself.

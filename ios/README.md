@@ -1,6 +1,6 @@
-# Agency for iOS
+# Forkyard for iOS
 
-A native SwiftUI companion for Agency, targeting iOS 17 and later. The desktop
+A native SwiftUI companion for Forkyard, targeting iOS 17 and later. The desktop
 runtime and shared pairing cryptography stay in Rust. No JavaScript, WebView, hosted relay, or cloud database is
 needed for this first version.
 
@@ -21,7 +21,7 @@ needed for this first version.
 - Displays the latest 200 chat messages and queues follow-ups for connected agents.
 - Saves queued messages on the desktop and sends them in order after the active turn;
   pending approvals/questions still require an explicit response.
-- Answers saved Agency questions and native Codex multiple-choice/free-text questions.
+- Answers saved Forkyard questions and native Codex multiple-choice/free-text questions.
 - Captures Codex asynchronous question messages, including suggested choices, in
   the saved inbox. Replies include the original question and are delivered when
   the agent is ready; reconnecting does not duplicate or reopen saved questions.
@@ -35,7 +35,7 @@ needed for this first version.
   navigation/control keys to either the agent terminal or its separate shell.
 - Stores the pairing token in the iOS Keychain, connects over authenticated WSS,
   and reconnects with backoff while foregrounded.
-- Finds running Agency computers on the local network using Bonjour. The desktop
+- Finds running Forkyard computers on the local network using Bonjour. The desktop
   advertises an encrypted listener only after you enable discovery in Settings.
 
 This is an initial working slice, not a TestFlight release. Rich
@@ -46,9 +46,9 @@ every two seconds. It does not resize the shared terminal or create a new shell.
 
 ## Build and run
 
-Open `AgencyCompanion/AgencyCompanion.xcodeproj` in Xcode. Select the
-`AgencyCompanion` scheme and an iPhone Simulator, then Run. The committed project
-is generated from `AgencyCompanion/project.yml`; regenerate it with XcodeGen after
+Open `ForkyardCompanion/ForkyardCompanion.xcodeproj` in Xcode. Select the
+`ForkyardCompanion` scheme and an iPhone Simulator, then Run. The committed project
+is generated from `ForkyardCompanion/project.yml`; regenerate it with XcodeGen after
 changing targets or source directories:
 
 Install Rust's iOS targets once. Xcode builds the small shared SPAKE2 library
@@ -57,47 +57,47 @@ through `ios/build-pairing.sh` (no hand-written Swift elliptic-curve code):
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 # On Intel Macs, also install x86_64-apple-ios.
-xcodegen generate --spec ios/AgencyCompanion/project.yml
-xcodebuild -project ios/AgencyCompanion/AgencyCompanion.xcodeproj \
-  -scheme AgencyCompanion -sdk iphonesimulator \
+xcodegen generate --spec ios/ForkyardCompanion/project.yml
+xcodebuild -project ios/ForkyardCompanion/ForkyardCompanion.xcodeproj \
+  -scheme ForkyardCompanion -sdk iphonesimulator \
   -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath target/ios-derived CODE_SIGNING_ALLOWED=NO build
 ```
 
 For a physical phone, set your Apple development team and a bundle identifier you
 own in Xcode's Signing & Capabilities. The temporary identifier is
-`dev.agency.companion`. Keep the identifier stable once pairing/Keychain data is in
+`ai.forkyard.companion`. Keep the identifier stable once pairing/Keychain data is in
 use. There are no external Swift package dependencies.
 
 ## Find a computer on your local network
 
-1. In the Agency desktop app, open **Settings → iPhone** and enable **Local
+1. In the Forkyard desktop app, open **Settings → iPhone** and enable **Local
    discovery**. The listener starts immediately; no restart is needed. For
-   development, use Agency Preview, which has a separate workspace and pairing.
+   development, use Forkyard Preview, which has a separate workspace and pairing.
 2. Open **Connect your computer** on iOS. Allow Local Network access if prompted.
-   Computers running Agency with discovery enabled appear under **Nearby
+   Computers running Forkyard with discovery enabled appear under **Nearby
    computers**. Choose your computer.
 3. On the desktop, choose **Settings → iPhone → Pair iPhone**. Enter the six digits on the
    phone and tap **Connect**. Leading zeros are significant. The code expires in
    five minutes, permits at most five exchanges across all clients, and is consumed
    after one successful pairing. **New code** invalidates the old code immediately;
-   **Cancel pairing** closes the window. Restarting Agency also closes it.
+   **Cancel pairing** closes the window. Restarting Forkyard also closes it.
 4. The phone saves a strong, persistent credential and certificate pin in Keychain,
    never the six-digit code. Existing paired phones do not need to pair again.
 
 Discovery works on the same local IPv4 network, including Wi-Fi and Ethernet when
 the router permits multicast between them. Guest/client-isolated networks may
-block discovery or connections. Agency must remain open and the computer awake.
+block discovery or connections. Forkyard must remain open and the computer awake.
 Nearby computers are added and removed as Bonjour services appear and disappear;
 **Scan again** restarts browsing after a network or permission change. Computers
 on other networks can still be entered manually using Tailscale below.
 After eight seconds without a result, iOS shows an empty state and continues
-listening for computers that appear later. On macOS, Agency registers with the
+listening for computers that appear later. On macOS, Forkyard registers with the
 system Bonjour responder, which maintains the Mac's `.local` hostname and
 addresses across network changes. Other desktop platforms use the Rust mDNS
 responder.
 
-The desktop advertises `_agency._tcp` on port `47322` by default. It publishes
+The desktop advertises `_forkyard._tcp` on port `47322` by default. It publishes
 only a name, address, protocol version, and public instance ID. Six-digit pairing
 uses RustCrypto SPAKE2 (Ed25519) on both devices, with the observed TLS leaf's
 SHA-256 fingerprint bound into the exchange. Neither the code nor a reusable hash
@@ -117,8 +117,8 @@ not a claim of an independent cryptographic audit. See the
 `companion-identity.json` stores the persistent certificate and private key alongside `companion.json`, with private
 file permissions. Neither file belongs in source control.
 
-For command-line setup, `agency companion enable --lan` enables discovery for the
-selected workspace, and `agency companion pairing-code` prints the legacy long
+For command-line setup, `forkyard companion enable --lan` enables discovery for the
+selected workspace, and `forkyard companion pairing-code` prints the legacy long
 credential for advanced/manual setup. Use desktop Settings for expiring codes.
 CLI configuration takes effect after restarting that desktop instance. The
 Settings button applies it immediately. Avoid printing or sharing pairing codes
@@ -132,23 +132,23 @@ in logs. If running multiple desktop instances on one computer, configure unique
    workspace you intend to control:
 
    ```sh
-   cargo build --locked -p agency-desktop --bin agency
-   target/debug/agency companion enable
+   cargo build --locked -p forkyard-desktop --bin forkyard
+   target/debug/forkyard companion enable
    ```
 
-   The command creates `companion.json` in Agency's data directory, with a random
+   The command creates `companion.json` in Forkyard's data directory, with a random
    64-character token and port `47321`. On Unix it creates the file with mode
    `0600` and refuses to overwrite an existing pairing. Do not commit or share it.
    The token grants user access to that workspace's sessions and terminals.
 
 3. Restart that desktop instance with the updated binary after its ongoing work
-   has finished. An older installed `/Applications/Agency.app` does not gain the
+   has finished. An older installed `/Applications/Forkyard.app` does not gain the
    bridge until that app is updated; use the rebuilt preview for development.
    The service only listens on `127.0.0.1`. For the isolated development preview, configure its separate data
    directory and relaunch the preview after its ongoing work has finished:
 
    ```sh
-   AGENCY_DATA_DIR="PREVIEW_DATA" target/debug/agency companion enable
+   FORKYARD_DATA_DIR="PREVIEW_DATA" target/debug/forkyard companion enable
    ./scripts/dev-preview.sh
    ```
 
@@ -171,7 +171,7 @@ in logs. If running multiple desktop instances on one computer, configure unique
    ```
 
    Paste the `token` value from that workspace's `companion.json` into the pairing
-   field after enabling **Use a legacy or Tailscale Serve token**. Never put the token in a URL. Agency must remain open and the computer
+   field after enabling **Use a legacy or Tailscale Serve token**. Never put the token in a URL. Forkyard must remain open and the computer
    must be awake. The iPhone must be on the tailnet when fetching state or replying.
 
 A Debug build in the Simulator can use
@@ -181,7 +181,7 @@ trusted certificate. Use six-digit pairing for the direct local connection.
 The legacy full credential remains accepted through the advanced token option.
 The unencrypted listener remains restricted to loopback.
 
-To revoke pairing, run `agency companion disable` for the same workspace and
+To revoke pairing, run `forkyard companion disable` for the same workspace and
 restart that desktop instance. Existing connections remain valid until restart.
 Enable again to create a fresh token and pair again. Forgetting the computer on
 the phone unregisters that iPhone's push subscription before deleting its local
@@ -255,7 +255,7 @@ If badges are denied or disabled in iOS Settings, the app provides a settings li
 and checks permission again on returning to the foreground.
 
 If Focus hides notification badges, disable **Hide Notification Badges** in that
-Focus's Options or allow Agency. App Library also has a separate **Show in App
+Focus's Options or allow Forkyard. App Library also has a separate **Show in App
 Library** badge setting.
 
 ## Push notifications
@@ -269,14 +269,14 @@ opens that session and fetches its current state, including on cold launch.
 
 ### One-time Apple setup
 
-1. In Apple Developer, register the explicit App ID `dev.agency.companion` and
+1. In Apple Developer, register the explicit App ID `ai.forkyard.companion` and
    enable **Push Notifications**. Broadcast Capability is not needed.
 2. Create an APNs signing key for the **Sandbox** environment, preferably Topic
    Specific to this App ID. Download its `.p8` file and note the Key ID and Team ID.
 3. Build the desktop and import the key for the intended workspace:
 
    ```sh
-   agency companion push configure --team-id TEAMID1234 --key-id KEYID12345 \
+   forkyard companion push configure --team-id TEAMID1234 --key-id KEYID12345 \
      --key-file /path/to/AuthKey.p8 --environment sandbox
    ```
 
@@ -292,12 +292,12 @@ opens that session and fetches its current state, including on cold launch.
    **Open notification settings** button opens the relevant iOS settings page.
 
    If you already had push configured, your Mac may need one approval for the
-   signed Agency Backend. Tap **Send test notification** while at your Mac and
-   choose **Always Allow** for the Agency push key. You can also run
-   `agency companion push test` from the installed app's CLI. Background
+   signed Forkyard Backend. Tap **Send test notification** while at your Mac and
+   choose **Always Allow** for the Forkyard push key. You can also run
+   `forkyard companion push test` from the installed app's CLI. Background
    notifications use Keychain access that macOS can grant silently.
 
-The generated iOS project uses `AGENCY_PUSH_ENVIRONMENT=development` for direct
+The generated iOS project uses `FORKYARD_PUSH_ENVIRONMENT=development` for direct
 Wi-Fi installs. This value supplies both the signed entitlement and the app's
 registration environment. For a future distribution build, set it to
 `production`, provision for distribution, and configure a matching production
@@ -324,12 +324,12 @@ an observed live turn start, so reconnecting an idle agent does not announce it
 as freshly finished. APNs delivery is best effort, not an exactly-once guarantee.
 
 While push is enabled, alerts and changed desktop badge counts can update the
-phone when Agency is closed. Badge values respect the iPhone app's badge toggle.
+phone when Forkyard is closed. Badge values respect the iPhone app's badge toggle.
 Push can arrive on cellular or Wi-Fi without a live connection to the Mac;
 opening a session still needs LAN or Tailscale access. The Mac must stay awake,
-online, and running Agency. Focus and notification permissions control display.
+online, and running Forkyard. Focus and notification permissions control display.
 
-Use the iPhone's test button, or `agency companion push test` after registration.
+Use the iPhone's test button, or `forkyard companion push test` after registration.
 The CLI reports acceptance by Apple, which is not proof of presentation on the
 phone. Verify an alert with the app backgrounded/phone locked, tap it to open the
 session, and check a real agent completion. Automated tests cover JWT signing,
@@ -342,16 +342,16 @@ References: [Apple APNs provider setup](https://developer.apple.com/documentatio
 
 ## Pairing integration tests
 
-`cargo test --locked -p agency-pairing --features ffi` checks the shared exchange,
+`cargo test --locked -p forkyard-pairing --features ffi` checks the shared exchange,
 certificate binding, encrypted credentials, and single-use FFI handles.
-`cargo test --locked -p agency-backend companion` checks expiry, global attempt
+`cargo test --locked -p forkyard-backend companion` checks expiry, global attempt
 limits, one-time consumption, cancellation/rotation, and transport authentication.
 
 For the iOS live test, run the ignored `live_pairing_fixture` integration test in
-`crates/agency-backend/tests/companion_pairing.rs`, setting `AGENCY_PAIRING_FIXTURE`
+`crates/forkyard-backend/tests/companion_pairing.rs`, setting `FORKYARD_PAIRING_FIXTURE`
 to a private temporary JSON path. It creates disposable credentials and writes
 only a temporary endpoint/code there. In a private `.xctestrun`, supply those as
-`AGENCY_TEST_SHORT_ENDPOINT` and `AGENCY_TEST_SHORT_CODE`; run
+`FORKYARD_TEST_SHORT_ENDPOINT` and `FORKYARD_TEST_SHORT_CODE`; run
 `testLiveSixDigitPairingAndPinnedReconnect`. Never put real credentials in schemes
 or committed fixtures. Stop the fixture by creating the same path with extension
 `.stop`. The fixture also exits after ten minutes.

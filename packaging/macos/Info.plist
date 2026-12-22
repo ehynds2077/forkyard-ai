@@ -2,17 +2,24 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>dev.agency.desktop</string>
-    <key>CFBundleName</key><string>Agency</string>
-    <key>CFBundleDisplayName</key><string>Agency</string>
-    <key>CFBundleExecutable</key><string>agency</string>
+    <key>CFBundleIdentifier</key><string>ai.forkyard.desktop</string>
+    <key>CFBundleName</key><string>Forkyard</string>
+    <key>CFBundleDisplayName</key><string>Forkyard</string>
+    <key>CFBundleExecutable</key><string>forkyard</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>0.1.0</string>
-    <key>CFBundleIconFile</key><string>Agency</string>
+    <key>CFBundleIconFile</key><string>Forkyard</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSLocalNetworkUsageDescription</key><string>Let your iPhone find and connect to Agency on your local network.</string>
-    <key>NSBonjourServices</key><array><string>_agency._tcp</string></array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>ai.forkyard.desktop</string>
+            <key>CFBundleURLSchemes</key><array><string>forkyard</string></array>
+        </dict>
+    </array>
+    <key>NSLocalNetworkUsageDescription</key><string>Let your iPhone find and connect to Forkyard on your local network.</string>
+    <key>NSBonjourServices</key><array><string>_forkyard._tcp</string></array>
 </dict>
 </plist>

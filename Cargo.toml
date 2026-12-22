@@ -1,22 +1,22 @@
 [workspace]
 members = [
     # One crate per process.
-    "crates/agency-desktop",
-    "crates/agency-backend",
-    "crates/agency-session-host",
+    "crates/forkyard-desktop",
+    "crates/forkyard-backend",
+    "crates/forkyard-session-host",
     # What they have in common.
-    "crates/shared/agency-protocol",
-    "crates/shared/agency-core",
-    "crates/shared/agency-git",
-    "crates/shared/agency-agents",
-    "crates/shared/agency-menubar",
-    "crates/shared/agency-pairing",
+    "crates/shared/forkyard-protocol",
+    "crates/shared/forkyard-core",
+    "crates/shared/forkyard-git",
+    "crates/shared/forkyard-agents",
+    "crates/shared/forkyard-menubar",
+    "crates/shared/forkyard-pairing",
 ]
-default-members = ["crates/agency-desktop"]
+default-members = ["crates/forkyard-desktop"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -27,12 +27,12 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 uuid = { version = "1.28", features = ["v4", "serde"] }
 tempfile = "3.27"
-agency-core = { path = "crates/shared/agency-core" }
-agency-protocol = { path = "crates/shared/agency-protocol" }
-agency-git = { path = "crates/shared/agency-git" }
-agency-agents = { path = "crates/shared/agency-agents" }
-agency-session-host = { path = "crates/agency-session-host" }
-agency-backend = { path = "crates/agency-backend" }
+forkyard-core = { path = "crates/shared/forkyard-core" }
+forkyard-protocol = { path = "crates/shared/forkyard-protocol" }
+forkyard-git = { path = "crates/shared/forkyard-git" }
+forkyard-agents = { path = "crates/shared/forkyard-agents" }
+forkyard-session-host = { path = "crates/forkyard-session-host" }
+forkyard-backend = { path = "crates/forkyard-backend" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -41,7 +41,7 @@ unsafe_code = "forbid"
 [profile.test.package.sha2]
 opt-level = 3
 
-# Debug and Preview backends hash the ~80 MB agency binary before every start
+# Debug and Preview backends hash the ~80 MB forkyard binary before every start
 # too; unoptimized, that took 5–20s on a busy machine.
 [profile.dev.package.sha2]
 opt-level = 3

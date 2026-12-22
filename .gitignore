@@ -1,6 +1,6 @@
 /target/
 .DS_Store
-.agency/
+.forkyard/
 
 # Local configuration, credentials, and generated dependencies.
 .env

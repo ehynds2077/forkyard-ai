@@ -1,0 +1,26 @@
+[package]
+name = "forkyard-session-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+forkyard-core.workspace = true
+forkyard-agents.workspace = true
+forkyard-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+portable-pty = "0.9.0"
+alacritty_terminal = { version = "0.26.0", features = ["serde"] }
+tempfile.workspace = true
+tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28", features = ["signal", "process"] }
+
+[lints]
+workspace = true

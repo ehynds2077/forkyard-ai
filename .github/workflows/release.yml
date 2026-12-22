@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   macos:
-    if: github.repository == 'ehynds2077/agency-ai'
+    if: github.repository == 'ehynds2077/forkyard-ai'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -21,15 +21,15 @@ jobs:
         run: |
           grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked -p agency-desktop --bin agency --target "$target"
+            cargo build --release --locked -p forkyard-desktop --bin forkyard --target "$target"
           done
-          lipo -create target/*-apple-darwin/release/agency -output target/agency
+          lipo -create target/*-apple-darwin/release/forkyard -output target/forkyard
       - name: Package
         run: |
           mkdir -p target/dmg dist
-          scripts/bundle-macos.sh target/agency target/dmg/Agency.app -
+          scripts/bundle-macos.sh target/forkyard target/dmg/Forkyard.app -
           ln -s /Applications target/dmg/Applications
-          hdiutil create -volname Agency -srcfolder target/dmg -format UDZO "dist/Agency-${GITHUB_REF_NAME#v}-macos.dmg"
+          hdiutil create -volname Forkyard -srcfolder target/dmg -format UDZO "dist/Forkyard-${GITHUB_REF_NAME#v}-macos.dmg"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -37,7 +37,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: github.repository == 'ehynds2077/agency-ai'
+    if: github.repository == 'ehynds2077/forkyard-ai'
     runs-on: windows-latest
     env:
       # Run on a PC without the Visual C++ runtime installed.
@@ -47,14 +47,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.95.0'
-      - run: cargo build --release --locked -p agency-desktop --bin agency
+      - run: cargo build --release --locked -p forkyard-desktop --bin forkyard
       - name: Package
         shell: pwsh
         run: |
-          target/release/agency.exe --build-info
+          target/release/forkyard.exe --build-info
           New-Item -ItemType Directory dist | Out-Null
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          Compress-Archive target/release/agency.exe, LICENSE "dist/Agency-$version-windows-x64.zip"
+          Compress-Archive target/release/forkyard.exe, LICENSE "dist/Forkyard-$version-windows-x64.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -78,4 +78,4 @@ jobs:
         run: |
           (cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           git log -1 --format=%b > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Agency $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Forkyard $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

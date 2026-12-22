@@ -1,4 +1,4 @@
-"""Exercise Agency startup from a real background launchd job in an empty workspace."""
+"""Exercise Forkyard startup from a real background launchd job in an empty workspace."""
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,7 @@ import uuid
 
 
 def verify(binary, root):
-    label = f"dev.agency.test-priority.{uuid.uuid4()}"
+    label = f"ai.forkyard.test-priority.{uuid.uuid4()}"
     domain = f"gui/{os.getuid()}"
     plist = root / "launcher.plist"
     receipt = root / "exit"
@@ -60,5 +60,5 @@ def verify(binary, root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="agency priority ") as directory:
+    with tempfile.TemporaryDirectory(prefix="forkyard priority ") as directory:
         verify(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())

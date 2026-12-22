@@ -1,0 +1,3 @@
+#!/bin/sh
+# Forkyard CLI launcher
+exec /Applications/Forkyard.app/Contents/MacOS/forkyard "$@"

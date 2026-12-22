@@ -1,0 +1,24 @@
+[package]
+name = "forkyard-pairing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+ffi = []
+
+[dependencies]
+spake2 = "0.4"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+aes-gcm = "0.10"
+rand = "0.8"
+zeroize = "1"
+
+# The optional iOS bridge permits only named C exports; all data crosses by
+# value, with no raw pointers. The rest of this crate denies unsafe code.
