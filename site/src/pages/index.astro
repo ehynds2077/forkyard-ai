@@ -5,10 +5,10 @@ import geist from "../../../assets/fonts/Geist.ttf?url";
 import geistLicense from "../../../assets/fonts/Geist-OFL.txt?url";
 import beanie from "../../../assets/agents/propeller-beanie.png";
 import dashboard from "../../../docs/images/dashboard.png";
-import skyline from "../../skyline.svg?raw";
+import FactoryYard from "../components/FactoryYard.astro";
 import Tour from "../components/Tour.astro";
 import Walkthrough from "../components/Walkthrough.astro";
-import Examples from "../components/Examples.astro";
+import Workflow from "../components/Examples.astro";
 import { downloads } from "../downloads.mjs";
 
 const { mac, windows, version } = await downloads();
@@ -19,10 +19,10 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Forkyard — Build at industrial scale</title>
+  <title>Forkyard — All your agents in one place</title>
   <meta name="description" content="A free, open-source desktop app for running coding agents side by side. Give each agent a Git worktree, review diffs and queue merges from one window.">
-  <meta name="theme-color" content="#0c1126">
-  <meta property="og:title" content="Forkyard — Build at industrial scale">
+  <meta name="theme-color" content="#101113">
+  <meta property="og:title" content="Forkyard — All your agents in one place">
   <meta property="og:description" content="Run coding agents in parallel, review their work and merge changes in one desktop app. Free and open source for macOS and Windows.">
   <link rel="canonical" href={canonical}>
   <meta property="og:url" content={canonical}>
@@ -35,13 +35,12 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
 </head>
 <body>
   <div class="intro">
-    <div class="skyline" aria-hidden="true" set:html={skyline} />
     <header>
       <a class="brand" href="./" aria-label="Forkyard home">
         <img src={mark.src} alt="" width="43" height="36">Forkyard<span>.ai</span>
       </a>
       <nav aria-label="Main">
-        <a href="#how-it-works">How it works</a>
+        <a href="#how-it-works">Features</a>
         <a href="#tour">Product tour</a>
         <a href="https://github.com/ehynds2077/forkyard-ai/blob/main/docs/guide.md">Guide</a>
         <a class="github" aria-label="GitHub" href="https://github.com/ehynds2077/forkyard-ai">
@@ -56,34 +55,45 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
         </button>
       </nav>
     </header>
-    <svg class="moon" viewBox="0 0 24 24" shape-rendering="crispEdges" aria-hidden="true">
-      <path fill="#ffe6a3" d="M10 0h5v1h-4v2H9v2H7v7h2v3h3v2h7v-1h3v-2h2v3h-2v3h-3v2h-4v1H8v-1H4v-3H2v-3H0V8h2V5h2V3h2V1h4z"/>
-      <path fill="#fff3c8" d="M2 8h2v7H2zM5 17h2v2H5zM9 20h6v1H9z"/>
-    </svg>
-    <h1>Build at<br> industrial scale.</h1>
-    <p class="summary">Run coding agents in parallel, each in its own Git worktree. Review their changes and merge them in one desktop app.</p>
-    <div class="hero-actions">
-      <a class="button" href="#download">
-        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-        Download Forkyard
-      </a>
-      <a class="try" href="#demo" hidden>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 1h3v2h3v2h3v2h3v2h-3v2H8v2H5v2H2z"/></svg>
-        Try the demo
+    <div class="hero">
+      <div class="pitch">
+        <h1>All your agents <br>in one place.</h1>
+        <p class="summary">Run Codex, Claude Code, and more side by side.</p>
+        <div class="hero-actions">
+          <a class="button" href="#download">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+            Download Forkyard
+          </a>
+          <a class="explore" href="#how-it-works">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7 1h2v9h2V8h2V6h2v4h-2v2h-2v2H9v2H7v-2H5v-2H3v-2H1V6h2v2h2v2h2z"/></svg>
+            How it works
+          </a>
+        </div>
+        <p class="platforms">Free and open source · macOS and Windows</p>
+      </div>
+      <div class="factory">
+        <h2>Build software <br>at industrial scale.</h2>
+        <FactoryYard />
+      </div>
+      <a class="preview showcase" href="#tour" aria-label="Explore the Forkyard product tour">
+        <img src={dashboard.src} alt="Forkyard dashboard showing multiple agents at work" width={dashboard.width} height={dashboard.height} fetchpriority="high">
+        <svg class="expand" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg>
       </a>
     </div>
-    <p class="platforms">Free and open source <span>macOS and Windows</span></p>
   </div>
 
   <main>
     <Tour />
     <Walkthrough />
-    <Examples />
+    <Workflow />
 
     <section id="download" aria-labelledby="start">
       <div class="beanie"><img class="agent" src={beanie.src} width="48" height="66" alt=""></div>
-      <h2 id="start">Bring your own agents.</h2>
-      <p>Forkyard works with <strong>Codex</strong>, <strong>Claude Code</strong>, <strong>OpenCode</strong>, <strong>Pi</strong> and <strong>Antigravity</strong>. Install Git and sign in to at least one agent CLI with your existing account.</p>
+      <h2 id="start">Start your first session.</h2>
+      <p>Install Git and sign in to one of these command-line tools. Open a repo in Forkyard and give your agent a task.</p>
+      <ul class="supported" aria-label="Supported agents">
+        {["Codex", "Claude Code", "OpenCode", "Pi", "Antigravity"].map(agent => <li>{agent}</li>)}
+      </ul>
       <div class="downloads">
         <a class="button" href={mac}>
           <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 1c0 2.8-2.1 5.5-5 5.3C12 3.6 14.5 1.1 17 1ZM21 17c-.5 1.6-2.6 6-5 6-1.4 0-2-.9-3.9-.9-1.7 0-2.5.9-3.8.9C5 23 2 16 2.5 11.8 3 8 5.6 6 8.3 6c1.5 0 3 1.1 4 1.1 1.1 0 2.7-1.2 4.5-1.2A5.6 5.6 0 0 1 21 8.2c-4.1 2.3-3.7 7.1 0 8.8Z"/></svg>
@@ -109,10 +119,26 @@ const canonical = new URL(Astro.url.pathname, Astro.site);
   </footer>
   <script>
     const motion = document.querySelector<HTMLButtonElement>(".motion")!;
+    // Share the pause control, but only run the scenes that are on screen.
+    if ("IntersectionObserver" in window) {
+      const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          entry.target.classList.toggle("offscreen", !entry.isIntersecting);
+        }
+      });
+      document.querySelectorAll(".yard, .beanie").forEach(el => observer.observe(el));
+    }
+
+    function syncVisibility() {
+      document.body.classList.toggle("inactive", document.hidden);
+    }
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
     motion.hidden = false;
     motion.addEventListener("click", () => {
       const paused = document.body.classList.toggle("paused");
-      motion.title = motion.ariaLabel = paused ? "Play animations" : "Pause animations";
+      motion.title = paused ? "Play animations" : "Pause animations";
+      motion.setAttribute("aria-label", motion.title);
     });
   </script>
 </body>

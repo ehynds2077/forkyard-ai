@@ -1,70 +1,59 @@
 ---
-const guide = "https://github.com/ehynds2077/forkyard-ai/blob/main/docs/guide.md";
+import editor from "../images/editor.png";
+import Detail from "./ScreenshotDetail.astro";
 ---
 
-<section aria-label="More ways to use Forkyard" class="examples">
-  <article>
-    <svg aria-hidden="true" viewBox="0 0 24 24" shape-rendering="crispEdges">
-      <path fill="#7f92c4" d="M4 6h2v6h6v2H4zm14 0h2v8h-7v4h-2v-6h7z"/>
-      <path fill="#77e4ca" d="M3 2h4v1h1v4H7v1H3V7H2V3h1z"/>
-      <path fill="#bb9af9" d="M17 2h4v1h1v4h-1v1h-4V7h-1V3h1z"/>
-      <path fill="#ffcf54" d="M10 16h4v1h1v4h-1v1h-4v-1H9v-4h1z"/>
-      <path fill="#162140" d="M4 4h2v2H4zm14 0h2v2h-2zm-7 14h2v2h-2z"/>
+<section id="workflow" aria-labelledby="flow-name">
+  <div class="workflow-copy">
+    <h2 id="flow-name">Design your workflows. <span>Beta</span></h2>
+    <p>Connect agents, commands and approvals in the visual workflow editor. Branch on a test result or run steps in parallel, then rehearse before touching your repo.</p>
+  </div>
+  <div class="canvas">
+    <div class="graph">
+      <Detail image={editor} region={[282, 195, 958, 485]} alt="The Feature delivery template runs UI, API and test planning in parallel, then collects results for review and human sign-off."/>
+    </div>
+    <!-- On phones, carry the connection to the last two nodes onto a second line. -->
+    <div class="outcome">
+      <Detail image={editor} region={[850, 355, 388, 165]} alt=""/>
+    </div>
+    <svg viewBox="0 0 600 650" fill="none" stroke="#6287ad" stroke-width="2" aria-hidden="true">
+      <path d="M571 242H573Q586 242 586 256V458Q586 474 570 474H85Q69 474 69 490V537Q69 553 85 553H108"/>
     </svg>
-    <h3>Compare two builds</h3>
-    <p>Ask Codex to build a sidebar and Claude Code to try a command palette. Run both versions locally before you pick one.</p>
-    <a href={guide + "#share-a-branch-or-compare-alternatives"}>Compare branches</a>
-  </article>
-  <article>
-    <svg aria-hidden="true" viewBox="0 0 24 24" shape-rendering="crispEdges">
-      <path fill="#aebaf3" d="M6 2h2v2h2v2H8V4H6zm10 0h2v2h-2v2h-2V4h2zM2 8h2v2h3v2H3v-2H2zm18 0h2v2h-1v2h-4v-2h3zM1 14h6v2H1zm16 0h6v2h-6zM4 18h4v2H5v2H3v-3h1zm12 0h4v1h1v3h-2v-2h-3z"/>
-      <path fill="#fa8491" d="M8 5h8v2h2v3h1v8h-2v2h-2v1H9v-1H7v-2H5v-8h1V7h2z"/>
-      <path fill="#af476e" d="M17 10h2v8h-2v2h-2v1H9v-1H7v-2h8v-2h2z"/>
-      <path fill="#452441" d="M5 10h14v2h-6v9h-2v-9H5zM8 7h2v2H8zm6 0h2v2h-2z"/>
-      <path fill="#ffced2" d="M7 13h2v2H7z"/>
-    </svg>
-    <h3>Investigate a failing test</h3>
-    <p>Save your test command in a workflow. If a check fails, send the output to an agent to track down the cause while you keep coding.</p>
-    <a href={guide + "#try-a-rehearsal"}>Rehearse a workflow</a>
-  </article>
-  <article>
-    <svg aria-hidden="true" viewBox="0 0 24 24" shape-rendering="crispEdges">
-      <path fill="#bd7b40" d="M4 4h16v1h1v16h-1v1H4v-1H3V5h1z"/>
-      <path fill="#ffd36a" d="M4 4h16v16H4z"/>
-      <path fill="#fff2c6" d="M6 6h12v13H6z"/>
-      <path fill="#8094c4" d="M10 2h4v2h2v3H8V4h2z"/>
-      <path fill="#d5deff" d="M10 4h4v1h-4z"/>
-      <path fill="#388779" d="M7 10h1v1h1v-1h1V9h1v2h-1v1H9v1H8v-1H7z"/>
-      <path fill="#53617a" d="M12 10h5v2h-5zm0 5h4v2h-4zm-4 0h2v2H8z"/>
-    </svg>
-    <h3>Work through a backlog</h3>
-    <p>Turn a bug report into a session, then drag a related todo onto the same agent. Send an unrelated fix to another agent.</p>
-    <a href={guide + "#todos"}>Start from a todo</a>
-  </article>
+  </div>
 </section>
 
 <style>
-  .examples {
-    width: min(1064px, 90%);
-    margin: auto;
-    padding: 64px 0 16px;
-    border-top: 1px solid var(--rule);
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 5%;
-    text-align: left;
+  #workflow { background: #121416; border-top: 1px solid var(--rule); padding-top: clamp(64px, 7vw, 100px); overflow: hidden; }
+  .workflow-copy { width: min(87%, 820px); margin: auto; }
+  h2 { font-size: clamp(34px, 4.3vw, 57px); line-height: 1.04; letter-spacing: -.042em; font-weight: 680; }
+  h2 span {
+    border-radius: 6px;
+    background: var(--gold);
+    color: #201908;
+    font-size: 15px;
+    vertical-align: middle;
+    display: inline-block;
+    padding: 6px 9px;
+    margin-bottom: .5em;
+    letter-spacing: 0;
   }
-  article { display: flex; flex-direction: column; align-items: flex-start; }
-  svg { width: 48px; }
-  h3 { font-size: 21px; letter-spacing: -.02em; line-height: 1.3; margin: 17px 0 10px; }
-  p { color: var(--soft); margin-bottom: 16px; }
-  a { color: var(--gold); margin-top: auto; font-weight: 550; font-size: 15px; }
-  a:hover { text-decoration: underline; text-underline-offset: 4px; }
-  @media (max-width: 800px) {
-    .examples { grid-template-columns: 1fr; gap: 36px; max-width: 575px; padding-top: 48px; }
-    article { position: relative; padding-left: 52px; }
-    svg { position: absolute; left: 0; top: -3px; width: 36px; }
-    h3 { margin-top: 0; }
-    p { margin-bottom: 8px; }
+  .workflow-copy p {
+    color: #c2c5cb;
+    max-width: 650px;
+    margin: 22px auto 0;
+    font-size: 18px;
+    letter-spacing: -.01em;
+  }
+  .canvas { width: min(94%, 1180px); margin: 0 auto; mask-image: linear-gradient(transparent, black 16%, black 86%, transparent); }
+  .outcome, .canvas svg { display: none; }
+  @media (max-width: 760px) {
+    .canvas { position: relative; width: min(100%, 595px); aspect-ratio: 600 / 650; margin: 15px auto 24px; mask-image: linear-gradient(transparent, black 11%, black 94%, transparent); }
+    .graph { width: 159.667%; clip-path: inset(0 40.2% 0 0); }
+    .outcome { display: block; position: absolute; width: 64.667%; left: 17.666%; top: 72.77%; }
+    .canvas svg { display: block; position: absolute; width: 100%; inset: 0; }
+    .workflow-copy { text-align: left; }
+    .workflow-copy p { font-size: 17px; }
+    h2 { font-size: clamp(32px, 8.6vw, 46px); }
+    h2 span { font-size: 13px; margin-left: 2px; }
   }
 </style>

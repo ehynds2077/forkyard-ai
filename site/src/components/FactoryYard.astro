@@ -1,0 +1,140 @@
+---
+import factory from "../../factory.svg?url";
+import headphones from "../../../assets/agents/headphones.png";
+import beanie from "../../../assets/agents/propeller-beanie.png";
+import chassis from "../../../assets/factory/forklift-chassis.png";
+import driver from "../../../assets/factory/driver.png";
+import cab from "../../../assets/factory/forklift-cab-details.png";
+import beacon from "../../../assets/factory/beacon.png";
+import lift from "../../../assets/factory/forklift-lift.png";
+
+// The app's forklift layers are drawn at 2x on a 256 × 104 pixel grid.
+function place(sprite: { width: number }, x: number, y: number) {
+  return {
+    left: `${100 * x / 256}%`,
+    top: `${100 * y / 104}%`,
+    width: `${100 * sprite.width / 512}%`,
+  };
+}
+---
+
+<div class="yard" aria-hidden="true">
+  <img class="mills" src={factory} width="1180" height="174" alt="">
+  <div class="dispatcher">
+    <svg viewBox="0 0 16 15" shape-rendering="crispEdges">
+      <path fill="#1d3036" d="M0 0h16v12H8l-3 3v-3H0z"/>
+      <path fill="#73edcb" d="M3 3h2v1h1v1h1v2H6v1H5v1H3V7h1V6h1V5H3zm5 5h5v1H8z"/>
+    </svg>
+    <img src={headphones.src} alt="">
+  </div>
+  <div class="lane">
+    <div class="truck">
+      <img src={chassis.src} style={place(chassis, 0, 6)} alt="">
+      <img src={driver.src} style={place(driver, 72, 24)} alt="">
+      <img src={cab.src} style={place(cab, 3, 3)} alt="">
+      <img class="beacon" src={beacon.src} style={place(beacon, 58, 0)} alt="">
+      <div class="lift" style={place(lift, 169, 22)}>
+        <!-- Two crops of the same sprite let the pallet leave the forks. -->
+        <img class="forks" src={lift.src} alt="">
+        <img class="pallet" src={lift.src} alt="">
+      </div>
+    </div>
+  </div>
+  <div class="receiver">
+    <svg class="request" viewBox="0 0 16 15" shape-rendering="crispEdges">
+      <path fill="#ffcb45" d="M0 0h16v12h-5v3l-3-3H0z"/>
+      <path fill="#17203a" d="M5 2h6v4H9v1H7V5h2V4H7v1H5zm2 6h2v2H7z"/>
+    </svg>
+    <svg class="received" viewBox="0 0 16 15" shape-rendering="crispEdges">
+      <path fill="#73edcb" d="M0 0h16v12h-5v3l-3-3H0z"/>
+      <path fill="#14252a" d="M3 5h2v2h2V5h2V3h2V2h2v3h-2v2H9v2H7v1H5V9H3z"/>
+    </svg>
+    <img src={beanie.src} alt="">
+  </div>
+</div>
+
+<style>
+  .yard {
+    position: relative;
+    pointer-events: none;
+  }
+  @media (max-width: 900px) {
+    .yard { margin-top: 16px; }
+  }
+
+  .yard img { width: 100%; height: auto; image-rendering: pixelated; }
+  .dispatcher, .receiver {
+    position: absolute;
+    bottom: 42.53%;
+    left: 15.5%;
+    width: 4.32%;
+  }
+  .receiver { left: 80.9%; width: 2.72%; }
+  .yard svg {
+    position: absolute;
+    bottom: 128%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: clamp(11px, 2.1vw, 24px);
+  }
+  .received { opacity: 0; }
+
+  /* Only the road between the two bay doors is visible. */
+  .lane {
+    position: absolute;
+    /* The doors span x=97 to x=493 in the 590-unit factory drawing. */
+    inset: 45% calc(100% * 97 / 590) 0;
+    overflow: hidden;
+  }
+  .truck {
+    position: absolute;
+    bottom: 0;
+    width: calc(100% * 72 / 396);
+    aspect-ratio: 256 / 104;
+    transform: translateX(215%);
+  }
+  .truck > *, .pallet { position: absolute; }
+  .beacon { box-shadow: 0 0 9px 2px #ffb53580; }
+  .pallet { inset: 0; clip-path: inset(0 3.49% 9.3% 23.26%); }
+  .forks { clip-path: polygon(0 0, 23.26% 0, 23.26% 90.7%, 100% 90.7%, 100% 100%, 0 100%); }
+
+  /* One clock keeps the load on the forks through the stop and handoff.
+     The loop resets only while the whole truck is inside a building. */
+  @media (prefers-reduced-motion: no-preference) {
+    .truck, .lift, .pallet, .request, .received, .receiver img {
+      animation-duration: 10s;
+      animation-delay: -3.43s;
+      animation-iteration-count: infinite;
+      animation-timing-function: linear;
+    }
+    .truck { animation-name: yard-deliver; }
+    .lift { animation-name: yard-lower; }
+    .pallet { animation-name: yard-unload; }
+    .beacon { animation: yard-blink 1.6s steps(2) infinite; }
+    .request { animation-name: yard-waiting; }
+    .received { animation-name: yard-success; }
+    .receiver img { animation-name: yard-hop; }
+  }
+  @keyframes yard-deliver {
+    0% { transform: translateX(-105%); }
+    45% { transform: translateX(317%); animation-timing-function: cubic-bezier(.33,.65,.65,1); }
+    54%, 77% { transform: translateX(360%); animation-timing-function: ease-in; }
+    85% { transform: translateX(411%); }
+    98%, 100% { transform: translateX(556%); }
+  }
+  @keyframes yard-lower {
+    0%, 58% { transform: translateY(0); }
+    64%, 100% { transform: translateY(45%); }
+  }
+  @keyframes yard-unload {
+    0%, 65% { transform: translateX(0); }
+    76%, 100% { transform: translateX(367%); }
+  }
+  @keyframes yard-blink { 50% { opacity: .25; } }
+  @keyframes yard-waiting { 0%, 75%, 97%, 100% { opacity: 1; } 76%, 96% { opacity: 0; } }
+  @keyframes yard-success { 0%, 75%, 97%, 100% { opacity: 0; } 76%, 96% { opacity: 1; } }
+  @keyframes yard-hop {
+    0%, 76%, 80%, 100% { transform: translateY(0); }
+    78% { transform: translateY(-20%); }
+  }
+</style>

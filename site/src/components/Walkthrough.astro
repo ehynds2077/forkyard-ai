@@ -1,290 +1,180 @@
 ---
-import headphones from "../../../assets/agents/headphones.png";
-import glasses from "../../../assets/agents/sunglasses.png";
-import beanie from "../../../assets/agents/propeller-beanie.png";
-
-const jobs = [
-  { agent: "Codex", task: "Search field", sprite: headphones, color: "#71e3c7" },
-  { agent: "Claude Code", task: "Keyboard shortcut", sprite: glasses, color: "#ffce80" },
-  { agent: "Pi", task: "Search tests", sprite: beanie, color: "#acbaff" },
-];
+import Detail from "./ScreenshotDetail.astro";
+import projects from "../images/projects.png";
+import todos from "../images/todos.png";
+import changes from "../../../docs/images/changes.png";
+import dashboard from "../../../docs/images/dashboard.png";
+import queue from "../../../docs/images/merge-queue.png";
 ---
 
-<section id="how-it-works" aria-labelledby="how">
-  <div>
-    <h2 id="how">How it works</h2>
-    <ol role="list">
-      <li>
-        <h3>Split up a feature.</h3>
-        <p>Open a Git repo and start a session for each task. One agent can build search while another adds shortcuts. Each gets its own branch and worktree.</p>
-      </li>
-      <li>
-        <h3>Make the calls.</h3>
-        <p>When an agent needs a decision, its question comes to the top of your dashboard. Pick a reply or write your own. The other agents keep going.</p>
-      </li>
-      <li>
-        <h3>Review and merge.</h3>
-        <p>Read each diff and queue the changes you want. Forkyard merges them one at a time, running your project’s checks before each push.</p>
-      </li>
-    </ol>
+<div id="how-it-works">
+  <section id="projects" class="feature" aria-labelledby="organize">
+    <div class="copy">
+      <svg class="pixel" aria-hidden="true" viewBox="0 0 24 20" shape-rendering="crispEdges">
+        <path fill="#b87820" d="M1 2h1V1h8v1h1v1h10v1h1v13H1z"/>
+        <path fill="#ffcd51" d="M1 2h1V1h7v1h1v1h11v2H7v3H1z"/>
+        <path fill="#e4e9eb" d="M4 5h14v1h2v7H4z"/>
+        <path fill="#a2adb8" d="M4 6h2v3H4zm14 0h2v5h-2z"/>
+        <path fill="#cd8726" d="M3 8h20v5h-1v4h-1v1H2V9h1z"/>
+        <path fill="#ffcb45" d="M4 7h19v4h-1v4h-1v1H2v-4h1V8h1z"/>
+        <path fill="#fff1a0" d="M4 7h19v1H4zM3 8h1v4H3zm-1 4h1v4H2z"/>
+        <path fill="#a66d1e" d="M15 12h5v2h-5z"/>
+      </svg>
+      <h2 id="organize">Organize your projects.</h2>
+      <p>Add your repos to the sidebar. Expand a project to see its sessions, or filter the list to show only active projects.</p>
+      <p>Mark a project inactive to take it off your dashboard. Its agents keep running.</p>
+    </div>
+    <div class="project-view">
+      <div class="sidebar frame">
+        <Detail image={projects} region={[0, 269, 279, 425]} alt="Forkyard expanded in the sidebar with five sessions, alongside Website, iOS app, Studio and Docs."/>
+      </div>
+      <div class="filters">
+        <Detail image={projects} region={[206, 313, 179, 142]} alt="The Show projects menu with Active selected and options for Inactive, All and Show archived."/>
+      </div>
+    </div>
+  </section>
+
+  <section id="diff" aria-labelledby="review">
+    <div class="heading">
+      <div>
+        <svg class="pixel" aria-hidden="true" viewBox="0 0 24 20" shape-rendering="crispEdges">
+          <path fill="#27785f" d="M1 1h14v13H1z"/>
+          <path fill="#70e4b5" d="M1 0h14v12H1z"/>
+          <path fill="#b0ffdb" d="M1 0h14v1H1z"/>
+          <path fill="#163e33" d="M7 2h2v3h3v2H9v3H7V7H4V5h3z"/>
+          <path fill="#812f38" d="M10 10h13v10H10z"/>
+          <path fill="#fb7a7a" d="M10 9h13v9H10z"/>
+          <path fill="#ffaba3" d="M10 9h13v1H10z"/>
+          <path fill="#54232d" d="M13 13h7v2h-7z"/>
+        </svg>
+        <h2 id="review">Review every change.</h2>
+      </div>
+      <p>Compare branches or inspect uncommitted edits. Switch between unified and split diffs, filter the file list and mark each file as viewed.</p>
+    </div>
+    <div class="wide-diff frame">
+      <Detail image={changes} region={[281, 65, 958, 482]} alt="Changes showing a comparison with main, a filterable list of files, unified and split options, and a diff with added and removed lines."/>
+    </div>
+    <div class="phone-diff frame">
+      <Detail image={changes} region={[292, 65, 378, 144]} alt="The Changes tab with Branches and Unstaged modes, comparing three files against main."/>
+      <Detail image={changes} region={[539, 205, 427, 231]} alt="A unified diff shows SHOW_ARCHIVED changing from true to false."/>
+    </div>
+  </section>
+
+  <section id="todos" class="feature" aria-labelledby="tasks">
+    <div class="copy">
+      <svg class="pixel" aria-hidden="true" viewBox="0 0 24 20" shape-rendering="crispEdges">
+        <path fill="#c08027" d="M4 2h16v18H4z"/>
+        <path fill="#ffcb45" d="M4 2h16v16H4z"/>
+        <path fill="#fff2c6" d="M6 4h12v13H6z"/>
+        <path fill="#828dad" d="M8 2h2V0h4v2h2v3H8z"/>
+        <path fill="#d7e1fd" d="M10 1h4v2h-4z"/>
+        <path fill="#32966e" d="M7 8h1v1h1V8h1V7h1v2h-1v1H9v1H8v-1H7z"/>
+        <path fill="#65718a" d="M12 8h5v2h-5zm0 5h4v2h-4zm-4 0h2v2H8z"/>
+      </svg>
+      <h2 id="tasks">Turn to‑dos into sessions.</h2>
+      <p>Group to‑dos and notes into sections. Pick a to‑do to start a new session with the task filled in, or drag it onto a running session.</p>
+      <p>You can also start with a prompt. Forkyard creates a separate Git worktree for each session by default.</p>
+    </div>
+    <div class="task-list frame">
+      <Detail image={todos} region={[281, 109, 502, 350]} alt="A project’s to-do list with Start a session and Send to session available for Drag tabs between splits."/>
+    </div>
+  </section>
+
+  <div class="pair">
+    <section id="dashboard" aria-labelledby="watch">
+      <h2 id="watch">Check in on your agents.</h2>
+      <p>The dashboard puts questions and finished work first. Answer an agent or open a session while the others keep working.</p>
+      <div class="frame">
+        <Detail image={dashboard} region={[320, 101, 880, 219]} alt="The dashboard’s factory floor shows agents at work, waiting for an answer and taking a break."/>
+        <Detail image={dashboard} region={[307, 323, 420, 137]} alt="The Waiting for you list puts sessions that need attention at the top."/>
+      </div>
+    </section>
+    <section id="merge-queue" aria-labelledby="ship">
+      <h2 id="ship">Automate your merges.</h2>
+      <p>Queue changes as they’re ready. Forkyard tests each merge against the latest code before pushing. Set up deployment steps for each project.</p>
+      <div class="frame">
+        <Detail image={queue} region={[292, 312, 390, 224]} alt="The merge queue shows three changes marked Shipped."/>
+      </div>
+    </section>
   </div>
-
-  <div class="demo" id="demo" tabindex="-1" role="group" aria-label="Interactive example of building project search">
-    <div class="floor" aria-hidden="true">
-      {jobs.map(({ sprite, color }) => (
-        <div class="bay" style={`--screen: ${color}`}>
-          <svg viewBox="0 0 84 50" shape-rendering="crispEdges">
-            <path fill="#2a3a52" d="M0 0h84v50H0z"/>
-            <path fill="#181e32" d="M1 2h81v47H1z"/>
-            <path fill="#414979" d="M5 7h73v26H5z"/>
-            <path fill="#806493" d="M5 19h73v14H5z"/>
-            <path fill="#263149" d="M5 33V17h8v-4h6v9h7v-6h10v6h12v-5h7v6h5V13h10v7h8v13z"/>
-            <path fill="#ffbe7e" d="M7 19h2v1H7zm7-3h3v2h-3zm14 3h2v2h-2zm4 0h2v2h-2zm18 1h3v1h-3zm12-4h2v2h-2zm10 7h2v2h-2z"/>
-            <path fill="#1d273d" d="M21 6h2v27h-2zM56 6h2v27h-2zM4 25h75v2H4zM4 12h75v1H4z"/>
-            <path fill="#607684" d="M39 1h2v5h4v2h2v2H33V8h2V6h4z"/>
-            <path fill="#fff0b3" d="M34 10h12v1H34z"/>
-            <path fill="#fff0b3" opacity=".08" d="M34 11h12l13 29H20z"/>
-            <path fill="#566e80" d="M4 46h75v2H4zM12 34h58v2H12zM18 36h2v10h-2zM64 36h2v10h-2z"/>
-            <path fill="#334b61" d="M12 36h58v3H12zM5 30h6v16H5zM72 26h9v20h-9z"/>
-            <path fill="#ffbd5a" d="M74 29h3v1h-3zm0 4h3v1h-3zM6 32h3v1H6z"/>
-            <path fill="#8aa1ac" d="M16 21h19v11H16zM24 32h3v2h-3zM39 33h14v1H39z"/>
-            <path fill="#102235" d="M17 22h17v9H17z"/>
-            <path class="code" fill="var(--screen)" d="M19 24h10v1H19zM21 26h11v1H21zM21 28h5v1h-5z"/>
-            <path class="cursor" fill="var(--screen)" d="M27 28h2v1h-2z"/>
-            <path fill="#d48463" d="M61 30h5v4h-5zM66 31h2v2h-2z"/>
-            <path fill="#ffc14b" d="M4 46h5l-2 2H2zM12 46h5l-2 2h-5zM20 46h5l-2 2h-5z"/>
-          </svg>
-          <img class="agent" src={sprite.src} width={sprite.width} height={sprite.height} alt=""/>
-        </div>
-      ))}
-    </div>
-
-    <div class="jobs">
-      {jobs.map(({ agent, task }) => (
-        <div class="job"><strong>{agent}</strong><span>{task}</span><span class="status">Ready</span></div>
-      ))}
-    </div>
-    <div class="controls" hidden>
-      <p role="status" tabindex="-1"></p>
-      <div class="actions"></div>
-    </div>
-  </div>
-</section>
-
-<script>
-  const demo = document.querySelector<HTMLElement>(".demo")!;
-  const controls = demo.querySelector<HTMLElement>(".controls")!;
-  const prompt = controls.querySelector("p")!;
-  const actions = controls.querySelector(".actions")!;
-  const statuses = demo.querySelectorAll<HTMLElement>(".status");
-  const steps = document.querySelectorAll("#how-it-works li");
-  const shortcut = demo.querySelector(".job:nth-child(2) span")!;
-  const bays = demo.querySelectorAll<HTMLElement>(".bay");
-
-  function status(index: number, state: string) {
-    const label = statuses[index];
-    label.textContent = state;
-    label.dataset.state = bays[index].dataset.state = state;
-  }
-
-  function show(step: number, text: string, states: string[], options: Record<string, () => void>) {
-    const focused = controls.contains(document.activeElement);
-    steps.forEach((item, i) => item.classList.toggle("current", i === step));
-    states.forEach((state, i) => status(i, state));
-    prompt.textContent = text;
-    actions.replaceChildren();
-    for (const [label, run] of Object.entries(options)) {
-      const button = document.createElement("button");
-      button.textContent = label;
-      button.addEventListener("click", run);
-      actions.append(button);
-    }
-    if (focused) (actions.querySelector("button") ?? prompt).focus({ preventScroll: true });
-    controls.hidden = false;
-  }
-
-  function start() {
-    shortcut.textContent = "Keyboard shortcut";
-    show(0, "In this demo, you’ll add search to a project list.", ["Ready", "Ready", "Ready"], {
-      "Start three agents": ask,
-    });
-  }
-  function ask() {
-    shortcut.textContent = "Keyboard shortcut";
-    show(1, "Claude Code asks which shortcut should open search.", ["Working", "Question", "Working"], {
-      "Use ⌘ K": () => review("⌘ K"),
-      "Use ⌘ F": () => review("⌘ F"),
-    });
-  }
-  function review(keys: string) {
-    shortcut.textContent = keys + " shortcut";
-    show(2, "All three changes are ready. Merge them in order?", ["Review", "Review", "Review"], {
-      "Queue changes": () => merge(keys),
-      "Change shortcut": ask,
-    });
-  }
-  async function merge(keys: string) {
-    show(2, "Checking each change against the latest main…", ["Queued", "Queued", "Queued"], {});
-    for (const index of statuses.keys()) {
-      status(index, "Checking");
-      await new Promise(resolve => setTimeout(resolve, 650));
-      status(index, "Merged");
-    }
-    show(3, `Checks passed. ${keys} now opens project search.`, ["Merged", "Merged", "Merged"], {
-      "Run again": start,
-    });
-  }
-  start();
-  document.querySelector<HTMLAnchorElement>(".try")!.hidden = false;
-</script>
+</div>
 
 <style>
   #how-it-works {
-    width: min(1064px, 90%);
-    margin: 70px auto 100px;
-    padding-top: 92px;
-    border-top: 1px solid var(--rule);
-    display: grid;
-    grid-template-columns: 4fr 5fr;
-    align-items: center;
-    gap: clamp(36px, 6vw, 92px);
+    --space: clamp(64px, 7vw, 100px);
+    width: min(88%, 1090px);
+    margin-inline: auto;
     text-align: left;
   }
-  ol { padding: 0; margin: 36px 0 0; list-style: none; }
-  li {
-    counter-increment: step;
-    position: relative;
-    padding: 0 0 26px 48px;
+  section { min-width: 0; }
+  .feature, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 9%; }
+  .feature { align-items: center; }
+  #how-it-works > * { padding-block: var(--space); }
+  #how-it-works > * + * { border-top: 1px solid var(--rule); }
+  .pixel { display: block; width: 50px; margin-bottom: 20px; }
+  h2 {
+    font-size: clamp(42px, 4.6vw, 62px);
+    font-weight: 680;
+    line-height: 1.035;
+    letter-spacing: -.043em;
   }
-  li:last-child { padding-bottom: 0; }
-  li:not(:last-child)::before {
-    content: "";
-    position: absolute;
-    top: 34px;
-    bottom: 4px;
-    left: 15px;
-    border-left: 2px dashed #404867;
+  p {
+    max-width: 43ch;
+    font-size: clamp(17px, 1.4vw, 19px);
+    color: #c2c5cb;
+    margin-top: 21px;
+    line-height: 1.5;
+    letter-spacing: -.012em;
   }
-  li::after {
-    content: counter(step);
-    position: absolute;
-    display: grid;
-    place-content: center;
-    inset: 0 auto auto 0;
-    width: 32px;
-    height: 30px;
-    background: #273155;
-    color: #d3dcff;
-    font-weight: 700;
-    clip-path: polygon(0 4px,4px 4px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 4px,100% 4px,100% calc(100% - 4px),calc(100% - 4px) calc(100% - 4px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 4px),0 calc(100% - 4px));
-  }
-  li.current::after { color: var(--night); background: var(--gold); }
-  h3 { margin: 0 0 6px; font-size: 21px; line-height: 1.4; letter-spacing: -.018em; }
-  li p { color: var(--soft); }
-
-  .demo {
-    scroll-margin-top: clamp(20px, 50vh - 220px, 220px);
-    outline-offset: 6px;
-    border: 1px solid #47537a;
-    border-radius: 14px;
-    background: #141d37;
-    box-shadow: 0 0 0 5px #6571971c, 0 24px 50px -18px #020517aa;
+  p + p { margin-top: 14px; }
+  .frame {
+    background: #121416;
+    border-radius: 13px;
+    box-shadow: 0 0 0 1px #ffffff40, 0 0 0 5px #26282a, 0 20px 44px -6px #0006;
     overflow: hidden;
   }
-  .floor { display: flex; }
-  .bay { position: relative; flex: 1; }
-  .bay svg { display: block; width: 100%; }
-  .bay img {
+  .project-view {
+    position: relative;
+    width: min(100%, 428px);
+    justify-self: center;
+    aspect-ratio: 385 / 425;
+  }
+  .sidebar { width: 72.468%; }
+  .filters {
     position: absolute;
-    height: 29%;
-    width: auto;
-    bottom: 34%;
-    left: 56%;
-    translate: -50% 0;
+    top: 10.353%;
+    right: 0;
+    width: 46.494%;
+    border-radius: 8%;
+    overflow: hidden;
+    box-shadow: 10px 14px 25px #0005;
   }
-  .bay[data-state="Question"]::after {
-    content: "?";
-    background: var(--gold);
-    box-shadow: 0 0 0 3px var(--night);
-    color: var(--night);
-    font: bold clamp(14px, 1.5vw, 20px)/1.2 monospace;
-    text-align: center;
-    width: 1.2em;
-    position: absolute;
-    left: 69%;
-    top: 12%;
+  .heading { display: flex; align-items: end; gap: 5%; justify-content: space-between; margin-bottom: 42px; }
+  .heading h2 { font-size: clamp(38px, 4.2vw, 56px); }
+  .heading p { width: 42%; margin: 0; }
+  .phone-diff { display: none; }
+  #todos { grid-template-columns: 53fr 38fr; }
+  .task-list { grid-area: 1 / 1; }
+  .pair { gap: 6%; }
+  .pair section { display: flex; flex-direction: column; }
+  .pair h2 { font-size: clamp(27px, 2.85vw, 38px); }
+  .pair p { font-size: 17px; margin: 16px 0 32px; }
+  .pair .frame { margin-top: auto; }
+  #dashboard .frame :global(.detail), .phone-diff :global(.detail) { border-radius: 0; }
+  @media (max-width: 900px) {
+    #how-it-works { width: min(88%, 615px); }
+    .feature, #todos, .pair { grid-template-columns: 100%; gap: 36px; }
+    .pixel { width: 40px; margin-bottom: 15px; }
+    h2, .heading h2, .pair h2 { font-size: clamp(34px, 8.6vw, 46px); }
+    .copy p, .heading p, .pair p { margin-top: 16px; width: auto; max-width: 52ch; }
+    .heading { display: block; margin-bottom: 36px; }
+    .task-list { grid-area: auto; }
+    .pair { gap: var(--space); }
+    .pair section + section { border-top: 1px solid var(--rule); padding-top: var(--space); }
   }
-  .bay[data-state="Question"] .code { opacity: .35; }
-  .bay[data-state="Merged"] .code { fill: #80ecc7; }
-  .jobs { padding: 6px 5%; }
-  .job {
-    display: grid;
-    grid-template-columns: 30% 1fr auto;
-    align-items: center;
-    gap: 4px;
-    padding: 16px 0;
-    font-size: 16px;
-    color: var(--soft);
-  }
-  .job + .job { border-top: 1px solid #ffffff15; }
-  .status { font-size: .88em; font-weight: 550; }
-  .status::before {
-    content: "";
-    display: inline-block;
-    width: .52em;
-    height: .52em;
-    margin: 0 .55em .07em 0;
-    background: currentColor;
-  }
-  .status:is([data-state="Working"], [data-state="Checking"]) { color: #9acaff; }
-  .status:is([data-state="Question"], [data-state="Review"]) { color: var(--gold); }
-  .status[data-state="Merged"] { color: #80ecc7; }
-  .controls {
-    background: #1c2848;
-    padding: 24px 15px;
-    text-align: center;
-    text-wrap: balance;
-  }
-  .controls p { outline: none; }
-  .actions { display: flex; justify-content: center; gap: 10px; margin-top: 18px; min-height: 44px; }
-  .actions :global(button) {
-    border: none;
-    border-radius: 8px;
-    font-size: 15px;
-    font-weight: 640;
-    padding: 8px 16px;
-    background: var(--gold);
-    color: var(--night);
-  }
-  .actions :global(button:hover) { background: #ffdf74; }
-  .actions :global(button + button) { background: #34446b; color: white; }
-  .actions :global(button + button:hover) { background: #445685; }
-  @media (prefers-reduced-motion: no-preference) {
-    .bay .cursor { animation: blink 1.2s steps(1) infinite; }
-    .bay:nth-child(2) .cursor { animation-delay: -.4s; }
-    .bay:nth-child(3) .cursor { animation-delay: -.8s; }
-    .bay[data-state="Working"] img { animation: typing .5s steps(2) infinite; }
-    .bay[data-state="Working"]:last-child img { animation-duration: .7s; }
-    .bay[data-state="Working"] .code { animation: input 1.5s steps(4) infinite; }
-    .bay[data-state="Merged"] img { animation: hop .45s steps(4); }
-    .bay[data-state="Question"]::after { animation: hop 1.5s steps(4) infinite; }
-  }
-  @keyframes blink { 50% { opacity: 0; } }
-  @keyframes input { from { clip-path: inset(0 0 52%); } to { clip-path: inset(0 0 38%); } }
-  @keyframes typing { 50% { transform: translateY(8%); } }
-  @keyframes hop { 25% { transform: translateY(-25%); } 50% { transform: translateY(0); } }
-  @media (max-width: 960px) {
-    #how-it-works { grid-template-columns: 1fr; max-width: 575px; padding-top: 64px; margin-block: 36px 68px; }
-    h2 { text-align: center; }
-  }
-  @media (max-width: 510px) {
-    .job { font-size: 14px; padding: 12px 0; }
-    .actions :global(button) { padding: 8px 12px; font-size: 14px; }
-    .controls { font-size: 15px; }
-  }
-  @media (max-width: 400px) {
-    .job { font-size: 12px; }
-    .jobs { padding-inline: 3%; }
-    .actions :global(button) { font-size: 13px; padding: 8px; }
+  @media (max-width: 650px) {
+    .wide-diff { display: none; }
+    .phone-diff { display: block; }
+    .project-view { width: min(100%, 355px); }
   }
 </style>
