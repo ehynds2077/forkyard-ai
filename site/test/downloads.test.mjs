@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { downloads, installerLinks } from "../src/downloads.mjs";
+
+const release = {
+  tag_name: "v1.2.3",
+  assets: ["macos.dmg", "windows-x64.zip"].map(suffix => ({
+    name: `Forkyard-1.2.3-${suffix}`,
+    state: "uploaded",
+  })),
+};
+
+test("direct links use the published release and both expected assets", () => {
+  const base = "https://github.com/ehynds2077/forkyard-ai/releases/download/v1.2.3";
+  assert.deepEqual(installerLinks(release), {
+    mac: `${base}/Forkyard-1.2.3-macos.dmg`,
+    windows: `${base}/Forkyard-1.2.3-windows-x64.zip`,
+    version: "1.2.3",
+  });
+});
+
+test("a partial upload or an unavailable API sends visitors to GitHub", async t => {
+  const fetch = t.mock.method(globalThis, "fetch");
+  const latest = "https://github.com/ehynds2077/forkyard-ai/releases/latest";
+  for (const response of [
+    Response.json({ ...release, assets: release.assets.slice(1) }),
+    new Response(null, { status: 503 }),
+  ]) {
+    fetch.mock.mockImplementation(async () => response);
+    assert.deepEqual(await downloads(), { mac: latest, windows: latest, version: null });
+  }
+});

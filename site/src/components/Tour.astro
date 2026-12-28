@@ -1,0 +1,102 @@
+---
+import headphones from "../../../assets/agents/headphones.png";
+import sunglasses from "../../../assets/agents/sunglasses.png";
+import dashboard from "../../../docs/images/dashboard.png";
+import workflow from "../../../docs/images/workflow.png";
+import questions from "../../../docs/images/question.png";
+import changes from "../../../docs/images/changes.png";
+import queue from "../../../docs/images/merge-queue.png";
+
+const views = [
+  {
+    name: "Dashboard",
+    image: dashboard,
+    alt: "Dashboard showing working, waiting and resting agents on the factory floor",
+    title: "See who needs you.",
+    caption: "Working agents sit at desks. When one needs your input, it walks to the railing. Select its character to open the conversation.",
+  },
+  {
+    name: "Workflows",
+    image: workflow,
+    alt: "Parallel workflow with two agents implementing keyboard search",
+    title: "Run two approaches side by side.",
+    caption: "Give Codex and Claude Code the same brief in separate worktrees. Add an approval step so you can compare the results before the next agent starts.",
+  },
+  {
+    name: "Questions",
+    image: questions,
+    alt: "Questions tab with a choice of three replies about keyboard shortcuts",
+    title: "Answer from one place.",
+    caption: "An agent that needs a decision moves to the top of the dashboard. Choose a suggested reply or write your own while the other agents keep working.",
+  },
+  {
+    name: "Changes",
+    image: changes,
+    alt: "File list and highlighted line changes for a new sidebar filter",
+    title: "Review the diff before you merge.",
+    caption: "Compare the agent’s branch with main, or inspect uncommitted edits. Switch between split and unified diffs and mark files as you go.",
+  },
+  {
+    name: "Merge queue",
+    image: queue,
+    alt: "The project merge queue showing three shipped changes",
+    title: "Land one change at a time.",
+    caption: "The merge queue tests each change against the latest branch before pushing. Conflicts and failed checks go back to the agent that wrote the code.",
+  },
+];
+const first = views[0];
+---
+
+<section id="tour" aria-label="Product tour">
+  <div class="stage">
+    <img class="agent left" src={headphones.src} width="70" height="55" alt="">
+    <img class="agent right" src={sunglasses.src} width="50" height="60" alt="">
+    <a class="preview" href={first.image.src} title="Open full-size screenshot">
+      <img id="screen" src={first.image.src} alt={first.alt} width={first.image.width} height={first.image.height} fetchpriority="high">
+      <svg class="expand" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></svg>
+    </a>
+  </div>
+  <nav aria-label="Screenshots" class="views">
+    {views.map((view, index) => (
+      <a href={view.image.src} aria-current={index === 0 ? "true" : undefined}
+        data-alt={view.alt} data-title={view.title} data-caption={view.caption}>{view.name}</a>
+    ))}
+  </nav>
+  <div aria-live="polite" aria-atomic="true" class="caption">
+    <h2>{first.title}</h2>
+    <p>{first.caption}</p>
+  </div>
+</section>
+
+<script>
+  const preview = document.querySelector<HTMLAnchorElement>("#tour .preview")!;
+  const image = preview.querySelector("img")!;
+  const heading = document.querySelector("#tour .caption h2")!;
+  const description = document.querySelector("#tour .caption p")!;
+  const links = [...document.querySelectorAll<HTMLAnchorElement>("#tour .views a")];
+
+  function select(link: HTMLAnchorElement) {
+    for (const item of links) item.removeAttribute("aria-current");
+    link.setAttribute("aria-current", "true");
+    heading.textContent = link.dataset.title!;
+    description.textContent = link.dataset.caption!;
+    image.alt = link.dataset.alt!;
+    preview.href = image.src = link.href;
+  }
+
+  links.forEach((link, index) => {
+    link.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      select(link);
+    });
+    link.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      event.preventDefault();
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      const next = links[(index + step + links.length) % links.length];
+      next.focus();
+      select(next);
+    });
+  });
+</script>
