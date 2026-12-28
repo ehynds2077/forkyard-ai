@@ -22,6 +22,11 @@ pub const MIN_CHANGES_SCALE: f32 = 0.6;
 pub const MAX_CHANGES_SCALE: f32 = 1.5;
 pub const DEFAULT_CHANGES_SCALE: f32 = 1.0;
 
+/// How tall the two counts on the sidebar's Dashboard row are.
+pub const MIN_BADGE_SIZE: f32 = 18.0;
+pub const MAX_BADGE_SIZE: f32 = 28.0;
+pub const DEFAULT_BADGE_SIZE: f32 = 22.0;
+
 /// How the sidebar's project tree marks what opens and closes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +112,8 @@ pub struct ViewSettings {
     /// The factory floor at the foot of the sidebar, and its animation.
     #[serde(default = "shown")]
     pub sidebar_factory: bool,
+    #[serde(default = "default_badge_size")]
+    pub dashboard_badge_size: f32,
     /// The app the toolbar's Open button opens in: the one chosen last. Saved
     /// by name, so a build that does not know it leaves it be.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -119,6 +126,10 @@ fn default_terminal_font() -> f32 {
 
 fn default_changes_scale() -> f32 {
     DEFAULT_CHANGES_SCALE
+}
+
+fn default_badge_size() -> f32 {
+    DEFAULT_BADGE_SIZE
 }
 
 fn shown() -> bool {
@@ -136,6 +147,7 @@ impl Default for ViewSettings {
             project_tree: ProjectTree::default(),
             hidden_sidebar_items: BTreeSet::new(),
             sidebar_factory: true,
+            dashboard_badge_size: DEFAULT_BADGE_SIZE,
             open_with: String::new(),
         }
     }
@@ -143,6 +155,10 @@ impl Default for ViewSettings {
 
 pub fn clamp_terminal_font(size: f32) -> f32 {
     size.round().clamp(MIN_TERMINAL_FONT, MAX_TERMINAL_FONT)
+}
+
+pub fn clamp_badge_size(size: f32) -> f32 {
+    size.round().clamp(MIN_BADGE_SIZE, MAX_BADGE_SIZE)
 }
 
 /// Steps of 5%, which keep a row of code a whole number of points tall.
@@ -186,6 +202,7 @@ impl ViewSettings {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         settings.terminal_font_size = clamp_terminal_font(settings.terminal_font_size);
+        settings.dashboard_badge_size = clamp_badge_size(settings.dashboard_badge_size);
         settings.changes_scale = clamp_changes_scale(settings.changes_scale);
         settings.todos_scale = clamp_changes_scale(settings.todos_scale);
         settings.settings_scale = clamp_changes_scale(settings.settings_scale);
@@ -322,11 +339,12 @@ mod tests {
         };
         settings.set_hidden(SidebarItem::Git, true);
         settings.sidebar_factory = false;
+        settings.dashboard_badge_size = 26.0;
         settings.save(dir.path()).unwrap();
         assert_eq!(ViewSettings::load(dir.path()), settings);
         std::fs::write(
             ViewSettings::path(dir.path()),
-            r#"{"terminal_font_size": 400, "changes_scale": 0.02, "todos_scale": 9}"#,
+            r#"{"terminal_font_size": 400, "changes_scale": 0.02, "todos_scale": 9, "dashboard_badge_size": 90}"#,
         )
         .unwrap();
         let loaded = ViewSettings::load(dir.path());
@@ -334,6 +352,7 @@ mod tests {
         assert_eq!(loaded.changes_scale, MIN_CHANGES_SCALE);
         assert_eq!(loaded.todos_scale, MAX_CHANGES_SCALE);
         assert_eq!(loaded.settings_scale, DEFAULT_CHANGES_SCALE);
+        assert_eq!(loaded.dashboard_badge_size, MAX_BADGE_SIZE);
         // Preferences saved before the factory could be turned off keep it.
         assert!(loaded.sidebar_factory);
         assert_eq!(clamp_changes_scale(0.87), 0.85);
@@ -383,6 +402,7 @@ mod tests {
         let mut settings = ViewSettings::load(dir.path());
         assert_eq!(settings.project_tree, ProjectTree::Refined);
         assert_eq!(settings.shift, Shift::Night);
+        assert_eq!(settings.dashboard_badge_size, DEFAULT_BADGE_SIZE);
         for tree in ProjectTree::ALL {
             for shift in Shift::ALL {
                 settings.project_tree = tree;

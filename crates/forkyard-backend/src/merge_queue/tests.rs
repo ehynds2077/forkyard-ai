@@ -216,6 +216,9 @@ fn queue_waits_for_a_check_command_then_lands_mechanically() {
     f.settle();
     let job = f.job(id);
     assert_eq!(job.status, IntegrationStatus::Queued);
+    let queued_at = job.merge.as_ref().unwrap().state_since;
+    assert!(queued_at > 0);
+    assert_eq!(f.service.workspace.pending_merges(f.project), 1);
     assert!(job.merge.as_ref().unwrap().step.contains("check command"));
     f.configure("test -f feature.txt");
     f.settle();
@@ -250,6 +253,8 @@ fn queue_waits_for_a_check_command_then_lands_mechanically() {
         .load()
         .unwrap();
     assert_eq!(restored.integrations[0].status, IntegrationStatus::Landed);
+    assert!(restored.integrations[0].merge.as_ref().unwrap().state_since >= queued_at);
+    assert_eq!(restored.pending_merges(f.project), 0);
 }
 
 #[test]

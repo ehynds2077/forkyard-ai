@@ -41,15 +41,40 @@ pub fn common_dir(path: &Path) -> Result<PathBuf> {
 }
 
 pub fn checkout(path: &Path) -> Result<Option<Checkout>> {
-    let output = git_output(path, ["rev-parse", "--show-toplevel"])?;
+    Ok(located_checkout(path)?.map(|(checkout, _)| checkout))
+}
+
+/// A checkout with the Git directory it shares with its repository, both read
+/// in one Git call: cleanup asks this of every worktree it lists.
+pub(crate) fn located_checkout(path: &Path) -> Result<Option<(Checkout, PathBuf)>> {
+    let output = git_output(
+        path,
+        [
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ],
+    )?;
     if !output.status.success()
         && String::from_utf8_lossy(&output.stderr).contains("not a git repository")
     {
         return Ok(None);
     }
-    let root = PathBuf::from(git_text(output)?.trim()).canonicalize()?;
-    let git_dir = git(&root, ["rev-parse", "--absolute-git-dir"])?;
-    let common_dir = common_dir(&root)?;
+    let text = git_text(output)?;
+    let mut lines = text.lines();
+    let mut located = |what: &str| -> Result<PathBuf> {
+        let line = lines
+            .next()
+            .with_context(|| format!("Git did not report {what}"))?;
+        Path::new(line)
+            .canonicalize()
+            .with_context(|| format!("Locate {what}"))
+    };
+    let root = located("the checkout")?;
+    let git_dir = located("the Git directory")?;
+    let common_dir = located("the shared Git directory")?;
     // symbolic-ref also works before the first commit. Only detached HEAD
     // needs a commit hash; never substitute the configured target branch.
     let head = git_output(&root, ["symbolic-ref", "--quiet", "--short", "HEAD"])?;
@@ -59,12 +84,13 @@ pub fn checkout(path: &Path) -> Result<Option<Checkout>> {
     } else {
         git_text(head)?
     };
-    Ok(Some(Checkout {
+    let checkout = Checkout {
         root,
         branch: branch.trim().to_owned(),
         detached,
-        linked_worktree: Path::new(git_dir.trim()).canonicalize()? != common_dir,
-    }))
+        linked_worktree: git_dir != common_dir,
+    };
+    Ok(Some((checkout, common_dir)))
 }
 
 impl Repository {
@@ -90,6 +116,47 @@ impl Repository {
             head_commit: head_commit.trim().to_owned(),
         })
     }
+}
+
+/// Make the folder `path`, and its parents, with a new repository in it.
+/// Worktrees need a commit to start from, so it gets an empty one.
+pub fn create_repository(path: &Path) -> Result<()> {
+    ensure!(path.is_absolute(), "The new folder's path must be absolute");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("Create {}", parent.display()))?;
+    }
+    // Fails when anything is there, so what is removed below is only our own.
+    std::fs::create_dir(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AlreadyExists => {
+            anyhow::anyhow!("{} already exists", path.display())
+        }
+        _ => anyhow::Error::new(error).context(format!("Create {}", path.display())),
+    })?;
+    initialize(path).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(path);
+    })
+}
+
+fn initialize(path: &Path) -> Result<()> {
+    // Git's own fallback is "master", and it prints advice about it.
+    let configured = git(path, ["config", "--get", "init.defaultBranch"]).unwrap_or_default();
+    let branch = match configured.trim() {
+        "" => "main",
+        branch => branch,
+    };
+    git(path, ["init", "--initial-branch", branch])?;
+    git(
+        path,
+        [
+            "commit",
+            "--allow-empty",
+            "--no-verify",
+            "--no-gpg-sign",
+            "-m",
+            "Initial commit",
+        ],
+    )?;
+    Ok(())
 }
 
 /// Local and already-fetched remote branches, excluding symbolic remote HEADs.

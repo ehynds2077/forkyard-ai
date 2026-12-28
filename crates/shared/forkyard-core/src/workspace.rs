@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     CompanionMessage, DeletedSessionWorktree, IntegrationJob, IntegrationStatus,
     ManagerNotification, Project, Session, SessionId, SessionKind, SessionRole, SessionStatus,
-    SessionTerminal, SubsessionMessage, Todo, TodoKind, TodoOwner, UserQuestion,
+    SessionTerminal, SubsessionMessage, Todo, TodoKind, TodoOwner, TodoSection, UserQuestion,
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -48,6 +48,11 @@ pub struct Workspace {
     /// In the order the user sees them, across every project and session.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<Todo>,
+    /// The sections of every list, each list's in the order the user sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub todo_sections: Vec<TodoSection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<crate::workflow::Workflow>,
 }
 
 impl Default for Workspace {
@@ -68,6 +73,8 @@ impl Default for Workspace {
             pending_worktree_cleanup: vec![],
             deleted_session_worktrees: BTreeMap::new(),
             todos: vec![],
+            todo_sections: vec![],
+            workflows: vec![],
         }
     }
 }
@@ -93,6 +100,8 @@ impl Workspace {
             pending_worktree_cleanup,
             deleted_session_worktrees,
             todos,
+            todo_sections,
+            workflows,
         } = self;
         *schema_version == other.schema_version
             && *projects == other.projects
@@ -108,6 +117,8 @@ impl Workspace {
             && *pending_worktree_cleanup == other.pending_worktree_cleanup
             && *deleted_session_worktrees == other.deleted_session_worktrees
             && *todos == other.todos
+            && *todo_sections == other.todo_sections
+            && *workflows == other.workflows
     }
 
     /// Preserve connection intent while marking vanished processes as interrupted.
@@ -163,6 +174,30 @@ impl Workspace {
                 ensure!(folder.path.is_absolute(), "Folder path must be absolute");
             }
         }
+        let mut workflow_ids = std::collections::HashSet::new();
+        for workflow in &self.workflows {
+            ensure!(
+                workflow_ids.insert(workflow.id) && project_ids.contains(&workflow.project),
+                "Invalid project workflow"
+            );
+            for run in &workflow.runs {
+                ensure!(
+                    run.graph.nodes.len() == run.steps.len()
+                        && run
+                            .graph
+                            .nodes
+                            .iter()
+                            .all(|node| run.steps.contains_key(&node.id))
+                        && run
+                            .graph
+                            .edges
+                            .iter()
+                            .all(|e| run.steps.contains_key(&e.from)
+                                && run.steps.contains_key(&e.to)),
+                    "Invalid workflow run snapshot"
+                );
+            }
+        }
         let mut session_ids = std::collections::HashSet::new();
         for session in &self.sessions {
             ensure!(session_ids.insert(session.id), "Duplicate session ID");
@@ -211,15 +246,30 @@ impl Workspace {
                 "Question refers to a missing session"
             );
         }
+        let owned = |owner: TodoOwner| match owner {
+            TodoOwner::Project(id) => project_ids.contains(&id),
+            TodoOwner::Session(id) => session_ids.contains(&id),
+        };
         let mut todo_ids = std::collections::HashSet::new();
+        let mut sections = std::collections::HashMap::new();
+        for section in &self.todo_sections {
+            ensure!(todo_ids.insert(section.id), "Duplicate todo section ID");
+            ensure!(
+                owned(section.owner),
+                "Todo section refers to a missing project or session"
+            );
+            sections.insert(section.id, section.owner);
+        }
         for todo in &self.todos {
             ensure!(todo_ids.insert(todo.id), "Duplicate todo ID");
             ensure!(
-                match todo.owner {
-                    TodoOwner::Project(id) => project_ids.contains(&id),
-                    TodoOwner::Session(id) => session_ids.contains(&id),
-                },
+                owned(todo.owner),
                 "Todo refers to a missing project or session"
+            );
+            ensure!(
+                todo.section
+                    .is_none_or(|id| sections.get(&id) == Some(&todo.owner)),
+                "Todo is in a section of another list"
             );
             ensure!(
                 todo.kind == TodoKind::Todo || !todo.done,

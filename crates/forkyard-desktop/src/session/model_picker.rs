@@ -87,11 +87,32 @@ impl ModelPicker {
     /// Start from a saved choice. The agent's list loads when the picker is
     /// first shown.
     pub fn with_choice(mut self, provider: Provider, options: Option<ModelOptions>) -> Self {
+        self.choose(provider, options);
+        self
+    }
+
+    /// Put a saved choice in the picker. Another agent's list loads when the
+    /// picker is next shown.
+    pub fn choose(&mut self, provider: Provider, options: Option<ModelOptions>) {
+        if self.provider != Some(provider) {
+            self.listing = None;
+            self.query.clear();
+        }
         let options = options.unwrap_or_default();
         self.provider = Some(provider);
         self.model = options.model.unwrap_or_default();
         self.effort = options.reasoning_effort.unwrap_or_default();
-        self
+    }
+
+    /// The chosen model as the agent's list names it, or as it was typed.
+    /// `None` leaves the agent's default.
+    pub fn model_name(&self) -> Option<&str> {
+        let model = self.model.trim();
+        (!model.is_empty()).then(|| {
+            self.catalog()
+                .and_then(|catalog| catalog.models.iter().find(|m| m.id == model))
+                .map_or(model, |model| model.name.as_str())
+        })
     }
 
     pub fn set_provider(&mut self, provider: Provider, ctx: &egui::Context) {

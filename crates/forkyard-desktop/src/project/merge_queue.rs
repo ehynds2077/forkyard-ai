@@ -1,3 +1,5 @@
+pub(super) mod tab;
+
 use crate::{
     project::branch_picker::BranchPicker,
     session::{
@@ -141,11 +143,7 @@ impl MergeQueueDialog {
                 close = true;
                 return;
             };
-            let jobs = workspace
-                .integrations
-                .iter()
-                .filter(|j| j.project_id == project && j.merge.is_some())
-                .collect::<Vec<_>>();
+            let jobs = workspace.merge_queue(project).collect::<Vec<_>>();
             ui.label(
                 RichText::new(format!(
                     "{} → {}",
@@ -450,19 +448,8 @@ fn closed_item(ui: &mut egui::Ui, job: &IntegrationJob, title: &str) {
                         url,
                     );
                 }
-                let landed = work
-                    .progress
-                    .iter()
-                    .filter_map(|p| p.landed.as_deref())
-                    .map(short)
-                    .collect::<Vec<_>>();
-                let shas = if landed.is_empty() {
-                    commits(work)
-                } else {
-                    landed.join(" ")
-                };
                 ui.label(
-                    RichText::new(shas)
+                    RichText::new(closed_commits(work))
                         .monospace()
                         .small()
                         .color(theme::subtle()),
@@ -499,6 +486,20 @@ fn long_text(ui: &mut egui::Ui, id: forkyard_core::IntegrationId, text: &str, co
     }
 }
 
+fn closed_commits(work: &MergeWork) -> String {
+    let landed = work
+        .progress
+        .iter()
+        .filter_map(|p| p.landed.as_deref())
+        .map(short)
+        .collect::<Vec<_>>();
+    if landed.is_empty() {
+        commits(work)
+    } else {
+        landed.join(" ")
+    }
+}
+
 fn commits(work: &MergeWork) -> String {
     work.sources
         .iter()
@@ -529,6 +530,7 @@ mod tests {
                     local_branch: local_branch.map(str::to_owned),
                 }],
                 summary: String::new(),
+                state_since: 0,
                 agent: None,
                 result: None,
                 progress: vec![],
@@ -539,6 +541,106 @@ mod tests {
                 next_poll: 0,
             }),
         }
+    }
+
+    #[test]
+    fn tab_counts_pending_submissions_in_this_project_only() {
+        use IntegrationStatus::*;
+        let mut ws = forkyard_core::Workspace::default();
+        let project = uuid::Uuid::new_v4();
+        let mut other = item(None, "main", None);
+        other.status = Queued;
+        let mut legacy = other.clone();
+        legacy.project_id = project;
+        legacy.merge = None;
+        ws.integrations.extend([other, legacy]);
+        for status in [Landed, Superseded, Queued, Blocked, Checking] {
+            let mut job = item(None, "main", None);
+            job.project_id = project;
+            job.status = status;
+            ws.integrations.push(job);
+        }
+        assert_eq!(ws.pending_merges(project), 3);
+        ws.integrations.last_mut().unwrap().status = Landed;
+        assert_eq!(ws.pending_merges(project), 2);
+        ws.integrations
+            .retain(|j| j.status.is_closed() || j.project_id != project || j.merge.is_none());
+        assert_eq!(ws.pending_merges(project), 0);
+    }
+
+    #[test]
+    fn tab_renders_the_claimed_policy_and_survives_older_jobs() {
+        use forkyard_core::{MergeProgress, Workspace};
+        let mut ws = Workspace::default();
+        let id = ws
+            .add_project("Test", std::env::temp_dir(), "main")
+            .unwrap();
+        let mut job = item(Some("origin"), "main", None);
+        job.project_id = id;
+        job.status = IntegrationStatus::ReadyToLand;
+        let mut saved = serde_json::to_value(&job).unwrap();
+        saved["merge"]
+            .as_object_mut()
+            .unwrap()
+            .remove("state_since");
+        let old: IntegrationJob = serde_json::from_value(saved).unwrap();
+        assert_eq!(old.merge.unwrap().state_since, 0);
+        let work = job.merge.as_mut().unwrap();
+        work.policy = Some(MergeAgentSettings {
+            check_command: "cargo test".into(),
+            deployment: DeploymentMode::Command,
+            ..Default::default()
+        });
+        work.progress.push(MergeProgress::default());
+        ws.integrations.push(job);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let draw = |ws: &Workspace| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000., 700.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| tab::show(ui, ws, id),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        draw(&ws);
+        for (step, expected) in [
+            ("Publishing the checked commit", "Publishing"),
+            ("Deploying", "Deploying"),
+            ("Waiting for the deployment to verify", "Verifying"),
+        ] {
+            let work = ws.integrations[0].merge.as_mut().unwrap();
+            work.step = step.into();
+            if expected != "Publishing" {
+                work.progress[0].landed = Some("abc".into());
+                work.progress[0].deploy_started = true;
+            }
+            let labels = draw(&ws);
+            assert!(labels.iter().any(|s| s == expected), "{labels:?}");
+            assert!(labels.iter().any(|s| s == "Show checks"));
+        }
+        ws.integrations[0].merge.as_mut().unwrap().policy = None;
+        let labels = draw(&ws);
+        assert!(
+            !labels
+                .iter()
+                .any(|s| s.starts_with("Deploy") || s.starts_with("Verif"))
+        );
+        ws.integrations.clear();
+        assert!(draw(&ws).iter().any(|s| s == "Queue is empty"));
     }
 
     #[test]

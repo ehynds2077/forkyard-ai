@@ -1,10 +1,11 @@
 //! Removal of registered linked checkouts. Branches are retained.
-use super::{checkout, common_dir, git, git_output};
+use super::{common_dir, git, git_output, located_checkout};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -48,18 +49,61 @@ pub fn list(repository: &Path) -> Result<Vec<Worktree>> {
     Ok(result)
 }
 
+/// A repository's registered checkouts, read once so that several of them can
+/// be checked without asking Git for the same list each time.
+pub struct Registry {
+    repository: PathBuf,
+    worktrees: Vec<Worktree>,
+    resolved: Vec<PathBuf>,
+    common_dir: OnceLock<Result<PathBuf, String>>,
+}
+
+impl Registry {
+    pub fn read(repository: &Path) -> Result<Self> {
+        let worktrees = list(repository)?;
+        Ok(Self {
+            repository: repository.to_path_buf(),
+            resolved: worktrees.iter().map(|w| resolved_path(&w.path)).collect(),
+            worktrees,
+            common_dir: OnceLock::new(),
+        })
+    }
+
+    pub fn worktrees(&self) -> &[Worktree] {
+        &self.worktrees
+    }
+
+    /// The registration of the checkout at `path`, however the path is spelled.
+    pub fn find(&self, path: &Path) -> Option<&Worktree> {
+        let path = resolved_path(path);
+        let index = self.resolved.iter().position(|known| *known == path)?;
+        self.worktrees.get(index)
+    }
+
+    fn common_dir(&self) -> Result<&Path> {
+        self.common_dir
+            .get_or_init(|| common_dir(&self.repository).map_err(|error| format!("{error:#}")))
+            .as_deref()
+            .map_err(|error| anyhow::anyhow!("{error}"))
+    }
+}
+
 /// Check exact registration and repository identity, not merely a path prefix.
 pub fn check_removable(repository: &Path, path: &Path, branch: &str) -> Result<()> {
-    let registered = list(repository)?
-        .into_iter()
-        .find(|w| resolved_path(&w.path) == resolved_path(path))
+    check_registered(&Registry::read(repository)?, path, branch)
+}
+
+fn check_registered(registry: &Registry, path: &Path, branch: &str) -> Result<()> {
+    let registered = registry
+        .find(path)
         .context("This checkout is no longer registered with its repository")?;
     ensure!(!registered.locked, "This worktree is locked in Git");
     ensure!(
         registered.branch.as_deref() == Some(branch),
         "The worktree branch changed; inspect it before cleanup"
     );
-    let actual = checkout(path)?.context("This folder is no longer a Git checkout")?;
+    let (actual, shared) =
+        located_checkout(path)?.context("This folder is no longer a Git checkout")?;
     ensure!(
         actual.linked_worktree && actual.root == path.canonicalize()?,
         "Refusing to remove an original checkout or a subfolder"
@@ -69,7 +113,7 @@ pub fn check_removable(repository: &Path, path: &Path, branch: &str) -> Result<(
         "The checkout is no longer on its managed branch"
     );
     ensure!(
-        common_dir(path)? == common_dir(repository)?,
+        shared == registry.common_dir()?,
         "The checkout belongs to another repository"
     );
     ensure!(
@@ -90,7 +134,16 @@ pub fn check_removable(repository: &Path, path: &Path, branch: &str) -> Result<(
 }
 
 pub fn inspect(repository: &Path, path: &Path, branch: &str) -> Result<Option<String>> {
-    check_removable(repository, path, branch)?;
+    inspect_registered(&Registry::read(repository)?, path, branch)
+}
+
+/// [`inspect`] against registrations already read, for checking many checkouts.
+pub fn inspect_registered(
+    registry: &Registry,
+    path: &Path,
+    branch: &str,
+) -> Result<Option<String>> {
+    check_registered(registry, path, branch)?;
     // A single untracked directory already blocks removal. Listing every file
     // inside large build directories adds work without changing this decision.
     let dirty = !git(

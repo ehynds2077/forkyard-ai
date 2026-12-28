@@ -30,6 +30,11 @@ pub struct ChatRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChatState {
+    /// Codex's server is a sibling of its terminal, not a child of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<forkyard_agents::usage::ContextUsage>,
     pub phase: ChatPhase,
     pub requests: Vec<ChatRequest>,
     /// An acknowledged active turn can accept native follow-up input.

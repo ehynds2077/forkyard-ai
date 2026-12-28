@@ -101,28 +101,33 @@ pub fn paint_drag_preview(
     }
 }
 
-/// The line and the drop use the same gap in the original list. The destination
-/// index accounts for removing the source before inserting it into that gap.
-/// A row is dropped only `within` an area: above the first row or below the
-/// last, it goes to that end.
-pub fn reorder_target(
-    ui: &egui::Ui,
-    rows: &[egui::Rect],
-    from: usize,
-    within: egui::Rect,
-) -> Option<usize> {
-    let first = rows.first()?;
-    let last = rows.last()?;
-    let gap = ui.spacing().item_spacing.y * 0.5;
-    // Motion after mouse-up can be delivered in the same redraw. Commit the
-    // drop at the release position even if the pointer has already moved on.
+/// Where a dragged row is, and whether it was let go there. Motion after
+/// mouse-up can be delivered in the same redraw, so a drop is where the button
+/// was released even if the pointer has already moved on.
+pub fn drag_position(ui: &egui::Ui) -> Option<(egui::Pos2, bool)> {
     let release = ui.input(|i| primary_button_position(i, false));
     let pointer = release.or_else(|| ui.ctx().pointer_interact_pos())?;
-    if !ui.clip_rect().intersect(within).contains(pointer)
-        || ui.ctx().layer_id_at(pointer) != Some(ui.layer_id())
-    {
-        return None;
-    }
+    Some((pointer, release.is_some()))
+}
+
+/// Where a dragged row is when it is over this list, and whether it was let
+/// go there. A row is dropped only `within` an area, and only on what is
+/// drawn in this list's own layer.
+pub fn held_over(ui: &egui::Ui, within: egui::Rect) -> Option<(egui::Pos2, bool)> {
+    let (pointer, released) = drag_position(ui)?;
+    (ui.clip_rect().intersect(within).contains(pointer)
+        && ui.ctx().layer_id_at(pointer) == Some(ui.layer_id()))
+    .then_some((pointer, released))
+}
+
+/// The gap among some rows that a pointer is at, counted in rows above it,
+/// with a line drawn there. Above the first row is the first gap, and below
+/// the last row the last.
+pub fn insertion(ui: &egui::Ui, rows: &[egui::Rect], pointer: egui::Pos2) -> usize {
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return 0;
+    };
+    let gap = ui.spacing().item_spacing.y * 0.5;
     let slot = rows.partition_point(|row| row.center().y <= pointer.y);
     let y = if slot == 0 {
         first.top() - gap
@@ -131,8 +136,45 @@ pub fn reorder_target(
     } else {
         (rows[slot - 1].bottom() + rows[slot].top()) * 0.5
     };
+    paint_insertion(ui, first.x_range(), y);
+    slot
+}
+
+/// The line that shows where a dragged row would go.
+pub fn paint_insertion(ui: &egui::Ui, across: egui::Rangef, y: f32) {
     let stroke = egui::Stroke::new(2.0, theme::accent());
-    ui.painter().hline(first.x_range().shrink(2.0), y, stroke);
-    let to = slot - usize::from(slot > from);
-    (from != to && release.is_some()).then_some(to)
+    ui.painter().hline(across, y, stroke);
+}
+
+/// How wide the outline is around what a held row would go to.
+pub const TARGET_OUTLINE: f32 = 1.5;
+
+/// Marks something as where a held row would go. `background` is what draws
+/// behind it, so that its own words stay on top.
+pub fn paint_target(ui: &egui::Ui, rect: egui::Rect, background: egui::layers::ShapeIdx) {
+    ui.painter().set(
+        background,
+        egui::epaint::RectShape::new(
+            rect,
+            8,
+            theme::select(),
+            egui::Stroke::new(TARGET_OUTLINE, theme::accent()),
+            egui::StrokeKind::Inside,
+        ),
+    );
+}
+
+/// Holding a row near the top or the bottom of a list brings the rest of a
+/// long one into view. `edge` is how near.
+pub fn scroll_near_edge(ui: &egui::Ui, pane: egui::Rect, pointer: egui::Pos2, edge: f32) {
+    let above = (pane.top() + edge - pointer.y).clamp(0.0, edge);
+    let below = (pointer.y - pane.bottom() + edge).clamp(0.0, edge);
+    if above != below && pane.x_range().contains(pointer.x) {
+        let points = (above - below) / edge * 900.0 * ui.input(|i| i.stable_dt.min(0.05));
+        ui.scroll_with_delta_animation(
+            egui::vec2(0.0, points),
+            egui::style::ScrollAnimation::none(),
+        );
+        ui.ctx().request_repaint();
+    }
 }

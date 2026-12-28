@@ -10,10 +10,10 @@ use forkyard_core::{
 };
 use forkyard_git::worktree_cleanup as git;
 use forkyard_protocol::backend::worktrees::{
-    DeletionPreview, Entry, Inventory, WorktreeDisposition,
+    DeletionPreview, Entry, Inventory, WorktreeDisposition, WorktreeRef,
 };
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     path::{Component, Path, PathBuf},
     sync::mpsc,
 };
@@ -43,6 +43,14 @@ impl CleanupKind {
 pub(crate) struct BulkScan {
     session: SessionId,
     receiver: mpsc::Receiver<Inventory>,
+}
+
+/// Checkouts the user chose to remove in Settings while another cleanup was
+/// running, and what went wrong since they began asking.
+#[derive(Default)]
+pub(crate) struct ManualRemovals {
+    waiting: VecDeque<(PathBuf, bool)>,
+    failures: Vec<String>,
 }
 
 /// Reserve just the cleanup targets, not the repository roots granted for Git
@@ -356,8 +364,8 @@ fn session_worktrees(
     Ok(trees)
 }
 
-pub fn list(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> Inventory {
-    let mut inventory = Inventory::default();
+/// The repositories whose worktrees Forkyard lists, with the name shown for each.
+fn repositories(workspace: &Workspace) -> BTreeMap<PathBuf, String> {
     let mut repositories = BTreeMap::new();
     for project in &workspace.projects {
         for folder in project.folders() {
@@ -375,10 +383,84 @@ pub fn list(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> In
             }
         }
     }
+    repositories
+}
+
+/// What Forkyard's records say about one managed checkout. Its files are not
+/// read here: `inspection_pending` says they still have to be.
+fn entry(
+    workspace: &Workspace,
+    root: &Path,
+    live: &HashSet<SessionId>,
+    repository: &Path,
+    project: &str,
+    tree: &git::Worktree,
+) -> Entry {
+    let owner = owner(workspace, root, &tree.path, tree.branch.as_deref());
+    let session = owner
+        .as_ref()
+        .ok()
+        .and_then(|id| workspace.session(*id).ok());
+    let branch = tree
+        .branch
+        .clone()
+        .unwrap_or_else(|| "Detached HEAD".into());
+    let check = || -> Result<()> {
+        let id = *owner.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
+        ensure!(
+            session_branch(workspace, id, &tree.path, &branch),
+            "This branch is not the session's managed branch"
+        );
+        ensure!(
+            !live.contains(&id),
+            "An agent or terminal is still using this worktree"
+        );
+        ensure!(
+            session.is_none_or(|s| s.is_archived()),
+            "This session is still active"
+        );
+        Ok(())
+    };
+    let blocked = check().err().map(|error| format!("{error:#}"));
+    let preview = managed_path(root, &tree.path)
+        .is_some_and(|relative| relative.components().any(|c| c.as_os_str() == ".forkyard"));
+    Entry {
+        repository: repository.to_path_buf(),
+        path: tree.path.clone(),
+        project: project.to_owned(),
+        session: session.map(|s| s.title.clone()),
+        branch,
+        archived: session.is_some_and(|s| s.is_archived()),
+        orphaned: session.is_none(),
+        inspection_pending: blocked.is_none(),
+        blocked,
+        ignored_paths: vec![],
+        preview,
+    }
+}
+
+/// Managed worktrees with the registrations they were read from, which the
+/// checks of their files then reuse.
+struct Listing {
+    inventory: Inventory,
+    registries: BTreeMap<PathBuf, git::Registry>,
+}
+
+/// List the managed worktrees of `repositories`: all of them, or only the
+/// `wanted` paths.
+fn listing(
+    workspace: &Workspace,
+    root: &Path,
+    live: &HashSet<SessionId>,
+    repositories: BTreeMap<PathBuf, String>,
+    wanted: Option<&HashSet<PathBuf>>,
+) -> Listing {
+    let mut inventory = Inventory::default();
+    let mut registries = BTreeMap::new();
     let mut seen = HashSet::new();
     for (repository, project) in repositories {
-        let trees = match git::list(&repository) {
-            Ok(trees) => trees,
+        let registry = match git::Registry::read(&repository) {
+            Ok(registry) => registry,
             Err(error) => {
                 inventory
                     .errors
@@ -386,54 +468,19 @@ pub fn list(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> In
                 continue;
             }
         };
-        for tree in trees {
-            let Some(relative) = managed_path(root, &tree.path) else {
-                continue;
-            };
-            if !seen.insert(normalized(&tree.path)) {
+        for tree in registry.worktrees() {
+            if managed_path(root, &tree.path).is_none() {
                 continue;
             }
-            let owner = owner(workspace, root, &tree.path, tree.branch.as_deref());
-            let session = owner
-                .as_ref()
-                .ok()
-                .and_then(|id| workspace.session(*id).ok());
-            let branch = tree
-                .branch
-                .clone()
-                .unwrap_or_else(|| "Detached HEAD".into());
-            let check = || -> Result<()> {
-                let id = *owner.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
-                ensure!(
-                    session_branch(workspace, id, &tree.path, &branch),
-                    "This branch is not the session's managed branch"
-                );
-                ensure!(
-                    !live.contains(&id),
-                    "An agent or terminal is still using this worktree"
-                );
-                ensure!(
-                    session.is_none_or(|s| s.is_archived()),
-                    "This session is still active"
-                );
-                Ok(())
-            };
-            let blocked = check().err().map(|error| format!("{error:#}"));
-            let preview = relative.components().any(|c| c.as_os_str() == ".forkyard");
-            inventory.entries.push(Entry {
-                repository: repository.clone(),
-                path: tree.path,
-                project: project.clone(),
-                session: session.map(|s| s.title.clone()),
-                branch,
-                archived: session.is_some_and(|s| s.is_archived()),
-                orphaned: session.is_none(),
-                inspection_pending: blocked.is_none(),
-                blocked,
-                ignored_paths: vec![],
-                preview,
-            });
+            let path = normalized(&tree.path);
+            if wanted.is_some_and(|wanted| !wanted.contains(&path)) || !seen.insert(path) {
+                continue;
+            }
+            inventory
+                .entries
+                .push(entry(workspace, root, live, &repository, &project, tree));
         }
+        registries.insert(repository, registry);
     }
     inventory.entries.sort_by(|a, b| {
         (!a.orphaned, !a.archived, &a.project, &a.path).cmp(&(
@@ -443,26 +490,43 @@ pub fn list(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> In
             &b.path,
         ))
     });
-    inventory
+    Listing {
+        inventory,
+        registries,
+    }
+}
+
+pub fn list(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> Inventory {
+    listing(workspace, root, live, repositories(workspace), None).inventory
 }
 
 fn inspect_entry(
     workspace: &Workspace,
     live: &HashSet<SessionId>,
+    registries: &BTreeMap<PathBuf, git::Registry>,
     entry: &Entry,
 ) -> Result<(Option<String>, Vec<String>)> {
     check_references(workspace, std::slice::from_ref(&entry.path))?;
     check_live_references(workspace, live, &entry.path)?;
-    if let Some(reason) = git::inspect(&entry.repository, &entry.path, &entry.branch)? {
+    let registry = registries
+        .get(&entry.repository)
+        .context("Could not verify this worktree's repository registration")?;
+    if let Some(reason) = git::inspect_registered(registry, &entry.path, &entry.branch)? {
         return Ok((Some(reason), vec![]));
     }
     let paths = git::ignored_paths(&entry.path).context("Cannot inspect local files")?;
     Ok((None, paths))
 }
 
-pub fn scan(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> Inventory {
-    let mut inventory = list(workspace, root, live);
-    let mut candidates: Vec<_> = inventory
+/// Read the files of every listed worktree that nothing else already blocks.
+fn inspect_pending(
+    workspace: &Workspace,
+    live: &HashSet<SessionId>,
+    mut listing: Listing,
+) -> Inventory {
+    let registries = &listing.registries;
+    let mut candidates: Vec<_> = listing
+        .inventory
         .entries
         .iter_mut()
         .filter(|e| e.inspection_pending)
@@ -473,14 +537,36 @@ pub fn scan(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> In
         for chunk in candidates.chunks_mut(chunk_size) {
             scope.spawn(move || {
                 for entry in chunk {
-                    (entry.blocked, entry.ignored_paths) = inspect_entry(workspace, live, entry)
-                        .unwrap_or_else(|error| (Some(format!("{error:#}")), vec![]));
+                    (entry.blocked, entry.ignored_paths) =
+                        inspect_entry(workspace, live, registries, entry)
+                            .unwrap_or_else(|error| (Some(format!("{error:#}")), vec![]));
                     entry.inspection_pending = false;
                 }
             });
         }
     });
-    inventory
+    listing.inventory
+}
+
+pub fn scan(workspace: &Workspace, root: &Path, live: &HashSet<SessionId>) -> Inventory {
+    let listing = listing(workspace, root, live, repositories(workspace), None);
+    inspect_pending(workspace, live, listing)
+}
+
+/// Check only the worktrees a viewer names, so that it can fill in a long list
+/// a few rows at a time and look again at one it asked to remove. One that its
+/// repository no longer registers is left out of the answer.
+pub fn inspect(
+    workspace: &Workspace,
+    root: &Path,
+    live: &HashSet<SessionId>,
+    worktrees: &[WorktreeRef],
+) -> Inventory {
+    let mut repositories = repositories(workspace);
+    repositories.retain(|repository, _| worktrees.iter().any(|w| w.repository == *repository));
+    let wanted = worktrees.iter().map(|w| normalized(&w.path)).collect();
+    let listing = listing(workspace, root, live, repositories, Some(&wanted));
+    inspect_pending(workspace, live, listing)
 }
 
 fn clean(
@@ -516,7 +602,17 @@ fn clean(
             delete_ignored: true
         }
     );
-    let inventory = scan(workspace, root, live);
+    // Find these checkouts in their repositories. No other worktree's files
+    // are read: removing one must not wait on a scan of them all.
+    let wanted = paths.iter().map(|path| normalized(path)).collect();
+    let inventory = listing(
+        workspace,
+        root,
+        live,
+        repositories(workspace),
+        Some(&wanted),
+    )
+    .inventory;
     let mut failures = vec![];
     for path in paths {
         let result = (|| {
@@ -535,6 +631,9 @@ fn clean(
             if let Some(reason) = &entry.blocked {
                 anyhow::bail!("{reason}");
             }
+            check_references(workspace, std::slice::from_ref(&entry.path))?;
+            check_live_references(workspace, live, &entry.path)?;
+            // Removal reads the checkout's files itself, just before it acts.
             git::remove(&entry.repository, path, &entry.branch, delete_ignored)
         })();
         if let Err(error) = result {
@@ -803,14 +902,16 @@ impl Controller {
             )
             .collect()
     }
-    fn start_worktree_cleanup(&mut self, paths: Vec<PathBuf>, kind: CleanupKind) -> Result<()> {
-        ensure!(
-            self.worktree_cleanup.is_none(),
-            "Another worktree cleanup is in progress"
-        );
-        check_references(&self.workspace, &paths)?;
+    /// Whether these checkouts may be cleaned up as things stand, with the
+    /// sessions that are still running.
+    fn check_worktree_cleanup(
+        &self,
+        paths: &[PathBuf],
+        kind: CleanupKind,
+    ) -> Result<HashSet<SessionId>> {
+        check_references(&self.workspace, paths)?;
         let live = self.live_worktree_sessions();
-        for path in &paths {
+        for path in paths {
             check_live_references(&self.workspace, &live, path)?;
             let id = managed_id(&self.workspace, &self.data_root, path)?;
             ensure!(
@@ -826,6 +927,14 @@ impl Controller {
                 "Archive this session before removing its worktree"
             );
         }
+        Ok(live)
+    }
+    fn start_worktree_cleanup(&mut self, paths: Vec<PathBuf>, kind: CleanupKind) -> Result<()> {
+        ensure!(
+            self.worktree_cleanup.is_none(),
+            "Another worktree cleanup is in progress"
+        );
+        let live = self.check_worktree_cleanup(&paths, kind)?;
         let workspace = self.workspace.clone();
         let root = self.data_root.clone();
         let worker_paths = paths.clone();
@@ -837,7 +946,6 @@ impl Controller {
                 let _ = sender.send(clean(&workspace, &root, &live, &worker_paths, kind));
                 wake();
             })?;
-        self.worktree_cleanup_notice = None;
         self.worktree_cleanup = Some(Cleanup {
             paths,
             kind,
@@ -845,11 +953,84 @@ impl Controller {
         });
         Ok(())
     }
+    /// Remove a checkout the user chose in Settings. One chosen while another
+    /// cleanup runs waits its turn, so several can be chosen in a row.
     pub fn remove_worktree(&mut self, path: &Path, delete_ignored: bool) -> Result<()> {
-        self.start_worktree_cleanup(
-            vec![path.to_path_buf()],
-            CleanupKind::Manual { delete_ignored },
-        )
+        let kind = CleanupKind::Manual { delete_ignored };
+        let paths = vec![path.to_path_buf()];
+        if self.worktree_cleanup.is_none() {
+            self.start_worktree_cleanup(paths, kind)?;
+            self.worktree_removals.failures.clear();
+            self.worktree_cleanup_notice = None;
+            return Ok(());
+        }
+        ensure!(
+            !self
+                .removing_worktrees()
+                .iter()
+                .any(|removing| overlaps(removing, path)),
+            "This worktree is already being removed"
+        );
+        self.check_worktree_cleanup(&paths, kind)?;
+        self.worktree_removals
+            .waiting
+            .push_back((path.to_path_buf(), delete_ignored));
+        Ok(())
+    }
+    /// The checkouts a cleanup is removing now and those waiting their turn:
+    /// the user's own choices, then sessions archived or deleted whose
+    /// terminals are still stopping.
+    pub(crate) fn removing_worktrees(&self) -> Vec<PathBuf> {
+        let workspace = &self.workspace;
+        let pending = workspace.pending_worktree_cleanup.iter().flat_map(|id| {
+            match workspace.deleted_session_worktrees.get(id) {
+                Some(trees) => trees.iter().map(|t| t.worktree.path.clone()).collect(),
+                None if workspace.session(*id).is_ok_and(|s| s.is_archived()) => {
+                    session_worktrees(workspace, *id)
+                        .map(|trees| trees.into_iter().map(|(_, tree)| tree.path).collect())
+                        .unwrap_or_default()
+                }
+                None => vec![],
+            }
+        });
+        let mut removing: Vec<PathBuf> = vec![];
+        for path in self
+            .worktree_cleanup
+            .iter()
+            .flat_map(|cleanup| cleanup.paths.iter().cloned())
+            .chain(
+                self.worktree_removals
+                    .waiting
+                    .iter()
+                    .map(|(path, _)| path.clone()),
+            )
+            .chain(pending)
+        {
+            if !removing.contains(&path) {
+                removing.push(path);
+            }
+        }
+        removing
+    }
+    /// Say how a cleanup ended. While the user's own removals follow one
+    /// another, an earlier failure stays in what Settings shows.
+    fn report_worktree_cleanup(&mut self, result: Result<()>) {
+        let message = match result {
+            Ok(()) => "Worktree cleanup complete. Git branches were kept.".to_owned(),
+            Err(error) => {
+                self.worktree_removals.failures.push(format!("{error:#}"));
+                format!("Worktree retained: {error:#}. Review Worktrees in Settings.")
+            }
+        };
+        self.worktree_cleanup_notice = Some(if self.worktree_removals.failures.is_empty() {
+            message.clone()
+        } else {
+            format!(
+                "Worktree retained: {}. Review Worktrees in Settings.",
+                self.worktree_removals.failures.join("\n")
+            )
+        });
+        self.notice = Some(message);
     }
     fn finish_worktree_cleanup(&mut self, id: SessionId, paths: &[PathBuf]) -> Result<()> {
         self.commit(|state| {
@@ -880,18 +1061,21 @@ impl Controller {
                 if let Some(id) = cleanup.kind.session() {
                     self.finish_worktree_cleanup(id, &cleanup.paths.clone())?;
                 }
-                let message = match result {
-                    Ok(()) => "Worktree cleanup complete. Git branches were kept.".into(),
-                    Err(error) => {
-                        format!("Worktree retained: {error:#}. Review Worktrees in Settings.")
-                    }
-                };
-                self.notice = Some(message.clone());
-                self.worktree_cleanup_notice = Some(message);
+                self.report_worktree_cleanup(result);
             }
             self.worktree_cleanup = None;
             // That may have been the last checkout an earlier install left.
             let _ = forkyard_core::previous_install::remove_if_empty(&self.data_root);
+        }
+        // What the user asked for in Settings goes before archives that wait.
+        while let Some((path, delete_ignored)) = self.worktree_removals.waiting.pop_front() {
+            let kind = CleanupKind::Manual { delete_ignored };
+            match self.start_worktree_cleanup(vec![path.clone()], kind) {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    self.report_worktree_cleanup(Err(error.context(path.display().to_string())))
+                }
+            }
         }
         let live = self.live_worktree_sessions();
         if let Some(id) = self
@@ -928,7 +1112,11 @@ impl Controller {
             };
             if paths.is_empty() {
                 self.finish_worktree_cleanup(id, &paths)?;
-            } else if let Err(error) = self.start_worktree_cleanup(paths.clone(), kind) {
+                return Ok(());
+            }
+            self.worktree_removals.failures.clear();
+            self.worktree_cleanup_notice = None;
+            if let Err(error) = self.start_worktree_cleanup(paths.clone(), kind) {
                 self.finish_worktree_cleanup(id, &paths)?;
                 self.worktree_cleanup_notice = Some(format!("Worktree retained: {error:#}"));
                 self.notice = self.worktree_cleanup_notice.clone();

@@ -24,9 +24,10 @@ these files:
 - `logo/`: the forklift mark for the sidebar header, dialogs and Settings, as SVG
   exports and 4× PNGs. Its yellow is deeper in the Day shift, so there are two.
 - `factory/`: the factory floor on the dashboard and at the foot of the sidebar,
-  at 2×. The background has a night and a day sky. Every other file is one
-  thing that moves or blinks, and `crates/forkyard-desktop/src/shared/factory.rs`
-  says where each one goes and how it moves.
+  at 2×. The background has a night and a day sky. The moving parts and the
+  repeatable window bay are in `crates/forkyard-desktop/src/shared/factory.rs`.
+  The dashboard adds workstations and live figures in
+  `crates/forkyard-desktop/src/app/dashboard/floor.rs`.
 - `agents/`: the three pixel figures that stand for agents, at 6×.
 - `icons/`: Lucide icons at 4×, with their license.
 - `fonts/`: Geist for text and IBM Plex Mono for labels, counts and code, each

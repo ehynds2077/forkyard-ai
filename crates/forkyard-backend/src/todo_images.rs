@@ -1,8 +1,9 @@
-//! The files of the images attached to todos. The workspace names them; they
-//! are kept in its data folder, where the user's agents can open them.
+//! The files of the images attached to todos, and of the icons given to projects.
+//! The workspace names them; they are kept in its data folder, where the user's
+//! agents can open them.
 use anyhow::{Context, Result, ensure};
-use forkyard_core::{ImageFormat, MAX_TODO_IMAGE_BYTES, TodoImage, Workspace};
-use forkyard_protocol::backend::{MAX_NEW_TODO_IMAGES_BYTES, NewTodoImage};
+use forkyard_core::{ImageFormat, MAX_TODO_IMAGE_BYTES, ProjectIcon, TodoImage, Workspace};
+use forkyard_protocol::backend::{MAX_NEW_TODO_IMAGES_BYTES, MAX_PROJECT_ICON_BYTES, NewTodoImage};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -69,17 +70,31 @@ pub(crate) fn save(root: &Path, images: &[NewTodoImage]) -> Result<Saved> {
     Ok(saved)
 }
 
-/// Removes the images no todo has any more. This waits until the backend
+/// Keeps the image given to a project as its icon.
+pub(crate) fn save_icon(root: &Path, png: &[u8]) -> Result<Uuid> {
+    ensure!(
+        png.len() <= MAX_PROJECT_ICON_BYTES && ImageFormat::of(png) == Some(ImageFormat::Png),
+        "A project's icon must be a PNG of up to {} MB",
+        MAX_PROJECT_ICON_BYTES / 1024 / 1024
+    );
+    let id = Uuid::new_v4();
+    fs::create_dir_all(root.join(ProjectIcon::FOLDER)).context("Create the folder for icons")?;
+    fs::write(ProjectIcon::image_path(id, root), png).context("Save the icon")?;
+    Ok(id)
+}
+
+/// Removes the images no todo or project has any more. This waits until the backend
 /// starts, and passes over any image the workspace still names elsewhere: an
 /// agent can be sent a todo, or a session started from it, and the todo be
 /// deleted before that agent has opened its images.
 pub(crate) fn sweep(root: &Path, workspace: &Workspace) {
-    let Ok(files) = fs::read_dir(root.join(TodoImage::FOLDER)) else {
-        return;
-    };
     let Ok(workspace) = serde_json::to_string(workspace) else {
         return;
     };
+    let files = [TodoImage::FOLDER, ProjectIcon::FOLDER]
+        .into_iter()
+        .filter_map(|folder| fs::read_dir(root.join(folder)).ok())
+        .flatten();
     for file in files.flatten() {
         let path = file.path();
         // Only files named as this module names them are its own to remove.
@@ -156,9 +171,15 @@ mod tests {
         drop(images);
         let other = root.join(TodoImage::FOLDER).join("notes.txt");
         fs::write(&other, "mine").unwrap();
+        let icon = save_icon(root, PNG).unwrap();
+        let replaced = save_icon(root, PNG).unwrap();
+        assert!(save_icon(root, b"<svg/>").is_err());
 
         let mut workspace = Workspace::default();
         let project = workspace.add_project("Project", root.into(), "").unwrap();
+        workspace
+            .set_project_icon(project, ProjectIcon::Image(icon))
+            .unwrap();
         let owner = TodoOwner::Project(project);
         let todo = workspace
             .add_todo(owner, TodoKind::Todo, "Todo", "")
@@ -180,5 +201,7 @@ mod tests {
         assert!(attached.path(root).exists() && sent.path(root).exists());
         assert!(!unused.path(root).exists());
         assert!(other.exists());
+        assert!(ProjectIcon::image_path(icon, root).exists());
+        assert!(!ProjectIcon::image_path(replaced, root).exists());
     }
 }

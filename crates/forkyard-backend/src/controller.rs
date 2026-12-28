@@ -11,7 +11,7 @@ use forkyard_agents::{
 use forkyard_core::*;
 use forkyard_protocol::Wake;
 use forkyard_protocol::agent::RuntimeUpdate;
-use forkyard_protocol::backend::{NewTodoImage, TodoImageChanges};
+use forkyard_protocol::backend::{NewProjectIcon, NewTodoImage, TodoImageChanges};
 use forkyard_protocol::tools::ControlCall;
 use forkyard_protocol::{
     activity,
@@ -73,6 +73,7 @@ pub struct Controller {
     pub(crate) merge_runner: crate::merge_queue::MergeRunner,
     pub(crate) worktree_cleanup: Option<crate::worktrees::Cleanup>,
     pub(crate) worktree_cleanup_notice: Option<String>,
+    pub(crate) worktree_removals: crate::worktrees::ManualRemovals,
     pub(crate) bulk_worktree_scan: Option<crate::worktrees::BulkScan>,
     sender: mpsc::Sender<Provisioned>,
     receiver: mpsc::Receiver<Provisioned>,
@@ -81,6 +82,8 @@ pub struct Controller {
     awaiting_session_start: HashSet<SessionId>,
     pub(crate) archive_finalize_after: HashMap<SessionId, Instant>,
     pending_subsession_reads: Vec<PendingSubsessionRead>,
+    pub(crate) workflow_checks: Vec<crate::workflow::Check>,
+    pub(crate) workflow_tasks: Vec<crate::workflow::Task>,
     /// Project commands waiting for the shell they are to be typed into.
     pub(crate) command_runs: Vec<crate::run_commands::PendingRun>,
     pub(crate) command_activity: crate::run_commands::CommandActivity,
@@ -162,6 +165,7 @@ impl Controller {
             merge_runner: Default::default(),
             worktree_cleanup: None,
             worktree_cleanup_notice: None,
+            worktree_removals: Default::default(),
             bulk_worktree_scan: None,
             sender,
             receiver,
@@ -170,6 +174,8 @@ impl Controller {
             awaiting_session_start: HashSet::new(),
             archive_finalize_after,
             pending_subsession_reads: vec![],
+            workflow_checks: vec![],
+            workflow_tasks: vec![],
             command_runs: vec![],
             command_activity: Default::default(),
             settings,
@@ -247,16 +253,64 @@ impl Controller {
         self.update_settings(|settings| settings.default_worktree = enabled)
     }
 
+    /// The preset new sessions start with, while it is still saved.
+    pub fn default_preset(&self) -> Option<&str> {
+        self.settings.default_preset.as_deref()
+    }
+
+    pub fn agent_presets(&self) -> &[AgentPreset] {
+        &self.settings.agent_presets
+    }
+
+    /// Set or clear what new sessions start with: an agent, or a saved preset
+    /// by name, whose agent then takes the place of `provider`.
     pub fn set_session_defaults(
         &mut self,
         provider: Option<Provider>,
+        preset: Option<&str>,
         worktree: Option<bool>,
     ) -> Result<()> {
+        let preset = preset
+            .map(|name| {
+                self.settings
+                    .agent_presets
+                    .iter()
+                    .find(|preset| preset.name == name)
+                    .with_context(|| format!("There is no preset named “{name}”"))
+            })
+            .transpose()?
+            .cloned();
         self.update_settings(|settings| {
-            settings.default_provider = provider;
+            settings.default_provider = preset.as_ref().map(|p| p.provider).or(provider);
+            settings.default_preset = preset.map(|preset| preset.name);
             if let Some(enabled) = worktree {
                 settings.default_worktree = enabled;
             }
+        })
+    }
+
+    /// Replace the saved presets with `presets`, in their order.
+    pub fn set_agent_presets(&mut self, presets: Vec<AgentPreset>) -> Result<()> {
+        AgentPreset::validate_all(&presets)?;
+        for preset in &presets {
+            ensure!(
+                preset.options().is_none() || adapter(preset.provider).takes_model_options(),
+                "Forkyard cannot choose a model for {}",
+                preset.provider.label()
+            );
+        }
+        self.update_settings(|settings| {
+            // The default follows its preset to another agent, and is the
+            // agent alone once the preset is gone.
+            let default = settings
+                .default_preset
+                .take()
+                .and_then(|name| presets.iter().find(|preset| preset.name == name));
+            if let Some(default) = default {
+                settings.default_provider = Some(default.provider);
+                settings.default_preset = Some(default.name.clone());
+            }
+            settings.agent_presets = presets;
         })
     }
 
@@ -347,6 +401,16 @@ impl Controller {
         })
     }
 
+    /// Make the folder `path` with a new Git repository, and add it as a project.
+    pub fn create_project(&mut self, path: &Path, name: &str) -> Result<ProjectId> {
+        // Checked first, so that a name in use leaves no folder behind.
+        let name = self.workspace.free_project_name(name, None)?;
+        forkyard_git::create_repository(path)?;
+        self.add_project(path, &name).inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(path);
+        })
+    }
+
     pub fn add_folder(&mut self, id: ProjectId, path: &Path) -> Result<()> {
         let folder = inspect_folder(path)?;
         self.commit(|state| state.add_folder(id, folder))
@@ -390,6 +454,24 @@ impl Controller {
             project.inactive = !active;
             Ok(())
         })
+    }
+
+    pub fn rename_project(&mut self, id: ProjectId, name: &str) -> Result<()> {
+        self.commit(|state| state.rename_project(id, name))
+    }
+
+    /// Changes the picture beside a project's name. An image it no longer uses
+    /// is removed when the backend next starts, as a todo's is.
+    pub fn set_project_icon(&mut self, id: ProjectId, icon: &NewProjectIcon) -> Result<()> {
+        let icon = match icon {
+            NewProjectIcon::Automatic => ProjectIcon::Automatic,
+            NewProjectIcon::Hidden => ProjectIcon::Hidden,
+            NewProjectIcon::File(path) => ProjectIcon::File(path.clone()),
+            NewProjectIcon::Image(png) => {
+                ProjectIcon::Image(todo_images::save_icon(&self.data_root, png)?)
+            }
+        };
+        self.commit(|state| state.set_project_icon(id, icon))
     }
 
     /// Deletes a project and, as deleting each one would, its sessions. Only
@@ -651,6 +733,7 @@ impl Controller {
                 isolated: true,
                 base_branch: None,
                 parent: Some(parent.id),
+                todo: None,
             },
             Some(sources),
         )
@@ -672,6 +755,7 @@ impl Controller {
             isolated,
             base_branch,
             parent,
+            todo,
         } = request;
         ensure!(
             role != SessionRole::Integrator,
@@ -752,6 +836,12 @@ impl Controller {
             } else {
                 project.repository.clone()
             });
+            // The session has the todo from the start, or it is not started.
+            if let Some(todo) = todo {
+                state
+                    .claim_todo(id, todo)
+                    .context("The new session could not be given the todo")?;
+            }
             Ok(id)
         })?;
         if isolated && kind == SessionKind::Agent && role == SessionRole::Worker {
@@ -1357,10 +1447,26 @@ impl Controller {
         details: &str,
         images: &[NewTodoImage],
     ) -> Result<uuid::Uuid> {
+        self.add_todo_in(owner, None, kind, title, details, images)
+    }
+
+    /// Adds a todo or a note under a section of the list, or under none.
+    pub fn add_todo_in(
+        &mut self,
+        owner: TodoOwner,
+        section: Option<uuid::Uuid>,
+        kind: TodoKind,
+        title: &str,
+        details: &str,
+        images: &[NewTodoImage],
+    ) -> Result<uuid::Uuid> {
         let files = todo_images::save(&self.data_root, images)?;
         let id = self.commit(|state| {
             let id = state.add_todo(owner, kind, title, details)?;
             state.change_todo_images(id, files.images(), &[])?;
+            if section.is_some() {
+                state.place_todo(id, section, None)?;
+            }
             Ok(id)
         })?;
         files.keep();
@@ -1395,20 +1501,60 @@ impl Controller {
         self.commit(|state| state.delete_todo(id))
     }
 
+    pub fn place_todo(
+        &mut self,
+        id: uuid::Uuid,
+        section: Option<uuid::Uuid>,
+        before: Option<uuid::Uuid>,
+    ) -> Result<()> {
+        self.commit(|state| state.place_todo(id, section, before))
+    }
+
+    pub fn add_todo_section(&mut self, owner: TodoOwner, name: &str) -> Result<uuid::Uuid> {
+        self.commit(|state| state.add_todo_section(owner, name))
+    }
+
+    pub fn rename_todo_section(&mut self, id: uuid::Uuid, name: &str) -> Result<()> {
+        self.commit(|state| state.rename_todo_section(id, name))
+    }
+
+    pub fn move_todo_section(&mut self, id: uuid::Uuid, before: Option<uuid::Uuid>) -> Result<()> {
+        self.commit(|state| state.move_todo_section(id, before))
+    }
+
+    pub fn delete_todo_section(&mut self, id: uuid::Uuid) -> Result<()> {
+        self.commit(|state| state.delete_todo_section(id))
+    }
+
+    /// The user gives a session a todo from its project's list, and its agent
+    /// is told to look at it. An agent that could not be told is not given it.
+    pub fn assign_todo(&mut self, id: uuid::Uuid, session: SessionId, text: &str) -> Result<()> {
+        self.workspace.check_todo_claim(session, id)?;
+        self.send_message(session, text)?;
+        self.commit(|state| state.claim_todo(session, id))
+    }
+
     /// What `forkyard list-todos` prints: the caller's own list and its
     /// project's, without the completed todos unless they are asked for.
     fn todo_listing(&self, actor: &Session, done: bool) -> Value {
         let list = |owner| {
             self.workspace
-                .todos(owner)
+                .todos_by_section(owner)
+                .into_iter()
                 .filter(|todo| done || !todo.done)
-                .map(|todo| todo_json(todo, &self.data_root))
+                .map(|todo| {
+                    let mut value = todo_json(todo, &self.data_root);
+                    if let Some(section) = self.workspace.todo_section_name(todo) {
+                        value["section"] = json!(section);
+                    }
+                    value
+                })
                 .collect::<Vec<_>>()
         };
         json!({
             "session": list(TodoOwner::Session(actor.id)),
             "project": list(TodoOwner::Project(actor.project_id)),
-            "instruction": "Run `forkyard claim-todo ID` to move a todo from the project's list to your session's. Only the user edits, completes and deletes todos and notes. `images` are files you can open.",
+            "instruction": "Run `forkyard claim-todo ID` to move a todo from the project's list to your session's. Only the user edits, completes and deletes todos and notes. `images` are files you can open. `section` is the heading the user filed an item under.",
         })
     }
 
@@ -1453,6 +1599,7 @@ impl Controller {
             return; // Do not resume or deliver input against stale runtime state.
         }
         self.poll_command_runs();
+        self.poll_workflows();
         if let Err(error) = self.poll_worktree_cleanup() {
             self.notice = Some(format!("Worktree cleanup: {error:#}"));
         }
@@ -2371,6 +2518,7 @@ impl Controller {
                         .as_bool()
                         .unwrap_or(self.settings.default_worktree),
                     parent: Some(call.actor),
+                    todo: None,
                     base_branch: a["base_branch"].as_str().map(str::to_owned),
                 })?;
                 Ok(json!({"session_id":id,"status":"starting"}))
@@ -2506,6 +2654,7 @@ mod tests {
                 isolated: true,
                 base_branch: base.map(str::to_owned),
                 parent: None,
+                todo: None,
             })
             .unwrap();
         // Exercise real background provisioning and persistence without starting
@@ -2738,6 +2887,7 @@ mod tests {
                 isolated: true,
                 base_branch: Some("deleted-branch".into()),
                 parent: None,
+                todo: None,
             })
             .unwrap();
         let outcome = controller
@@ -2752,6 +2902,35 @@ mod tests {
             SessionStatus::Failed
         );
         assert!(!controller.runtime.is_running(missing));
+    }
+
+    #[test]
+    fn a_created_project_gets_its_own_folder_and_worktrees() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut controller, _) = fixture(directory.path());
+        // Its parent folder is made too.
+        let folder = directory.path().join("Projects").join("my-app");
+        let id = controller.create_project(&folder, " My app ").unwrap();
+        let project = controller.workspace.projects.last().unwrap();
+        assert_eq!((project.id, project.name.as_str()), (id, "My app"));
+        assert_eq!(project.repository, folder.canonicalize().unwrap());
+        assert!(!project.target_branch.is_empty());
+        let session = provision_test_session(&mut controller, id);
+        let session = controller.workspace.session(session).unwrap();
+        assert!(session.worktree.is_some());
+
+        // A folder that is there already is left alone, and a name in use
+        // makes no folder.
+        let taken = directory.path().join("taken");
+        std::fs::create_dir(&taken).unwrap();
+        std::fs::write(taken.join("keep.txt"), "mine").unwrap();
+        let error = controller.create_project(&taken, "Taken").unwrap_err();
+        assert!(format!("{error:#}").contains("already exists"));
+        assert!(taken.join("keep.txt").is_file());
+        assert!(!taken.join(".git").exists());
+        let other = directory.path().join("other");
+        assert!(controller.create_project(&other, "my APP").is_err());
+        assert!(!other.exists());
     }
 
     #[test]
@@ -2886,7 +3065,7 @@ mod tests {
         let folders = controller.workspace.working_folders(id).unwrap();
         assert!(controller.default_worktree());
         controller
-            .set_session_defaults(Some(Provider::Pi), Some(false))
+            .set_session_defaults(Some(Provider::Pi), None, Some(false))
             .unwrap();
         assert!(!controller.default_worktree());
         let saved = Settings::load(directory.path()).unwrap();
@@ -2901,7 +3080,11 @@ mod tests {
         // A failed write must leave the current preference intact.
         std::fs::remove_file(directory.path().join("settings.json")).unwrap();
         std::fs::create_dir(directory.path().join("settings.json")).unwrap();
-        assert!(controller.set_session_defaults(None, Some(true)).is_err());
+        assert!(
+            controller
+                .set_session_defaults(None, None, Some(true))
+                .is_err()
+        );
         assert!(!controller.default_worktree());
         assert_eq!(controller.default_provider(), Some(Provider::Pi));
     }
@@ -3913,6 +4096,25 @@ mod tests {
         );
         assert!(tool(&mut controller, worker, "list_todos", json!({"done":"yes"})).is_err());
 
+        // What the user filed under a section says so, and is listed after the rest.
+        let urgent = controller.add_todo_section(backlog, "Urgent").unwrap();
+        controller.place_todo(first, Some(urgent), None).unwrap();
+        let filed = controller
+            .add_todo_in(backlog, Some(urgent), TodoKind::Todo, "Filed", "", &[])
+            .unwrap();
+        let listing = tool(&mut controller, worker, "list_todos", json!({})).unwrap();
+        assert_eq!(
+            listing["project"],
+            json!([
+                {"id":note,"kind":"note","title":"Built with egui"},
+                {"id":first,"kind":"todo","title":"Fix the sidebar","details":"Keep it narrow","section":"Urgent"},
+                {"id":filed,"kind":"todo","title":"Filed","section":"Urgent"},
+            ])
+        );
+        controller.delete_todo(filed).unwrap();
+        controller.delete_todo_section(urgent).unwrap();
+        let before = controller.workspace.clone();
+
         for refused in [
             json!({"todo_id":note}),
             json!({"todo_id":finished}),
@@ -3998,6 +4200,60 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_user_gives_a_session_a_todo_only_when_its_agent_is_told_of_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut controller, worker) = fixture(directory.path());
+        let backlog = TodoOwner::Project(controller.workspace.projects[0].id);
+        let todo = controller
+            .add_todo(backlog, TodoKind::Todo, "Fix the sidebar", "", &[])
+            .unwrap();
+        let note = controller
+            .add_todo(backlog, TodoKind::Note, "Built with egui", "", &[])
+            .unwrap();
+        let message = "Take a look at this task: Fix the sidebar";
+        let before = controller.workspace.clone();
+        // No agent is running to be told, so the todo stays on the project's list.
+        let error = controller.assign_todo(todo, worker, message).unwrap_err();
+        assert!(error.to_string().contains("not running"), "{error:#}");
+        assert_eq!(controller.workspace, before);
+
+        connect_fixture(&mut controller, worker);
+        let before = controller.workspace.clone();
+        // What the agent could not claim is not handed to it, and it is told nothing.
+        for refused in [note, uuid::Uuid::new_v4()] {
+            assert!(controller.assign_todo(refused, worker, message).is_err());
+        }
+        assert!(
+            controller
+                .assign_todo(todo, uuid::Uuid::new_v4(), message)
+                .is_err()
+        );
+        assert_eq!(controller.workspace, before);
+        assert_eq!(before.session(worker).unwrap().status, SessionStatus::Idle);
+
+        controller.assign_todo(todo, worker, message).unwrap();
+        let saved = controller.store.load().unwrap();
+        let list = |owner| saved.todos(owner).map(|todo| todo.id).collect::<Vec<_>>();
+        assert_eq!(list(TodoOwner::Session(worker)), [todo]);
+        assert_eq!(list(backlog), [note]);
+        // The message started the agent on it.
+        assert_eq!(
+            saved.session(worker).unwrap().status,
+            SessionStatus::Running
+        );
+        // Given again after a lost reply, it stays where it is.
+        controller.assign_todo(todo, worker, message).unwrap();
+        assert_eq!(
+            controller
+                .workspace
+                .todos(TodoOwner::Session(worker))
+                .count(),
+            1
+        );
+    }
+
     #[test]
     fn new_unnamed_workers_receive_naming_instructions_for_every_provider() {
         let directory = tempfile::tempdir().unwrap();
@@ -4027,6 +4283,7 @@ mod tests {
                         isolated: true,
                         base_branch: None,
                         parent: None,
+                        todo: None,
                     })
                     .unwrap();
                 // Complete provisioning without launching a real coding agent.
@@ -4082,6 +4339,7 @@ mod tests {
             isolated: true,
             base_branch: None,
             parent: None,
+            todo: None,
         };
         for provider in forkyard_agents::adapters()
             .iter()

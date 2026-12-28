@@ -27,6 +27,18 @@ pub struct Inventory {
     pub errors: Vec<String>,
     pub busy: bool,
     pub message: Option<String>,
+    /// The worktrees being removed and those waiting their turn. An older
+    /// backend leaves this out and says only that it is `busy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removing: Option<Vec<PathBuf>>,
+}
+
+/// A worktree as its [`Entry`] names it: its path and the repository that
+/// registers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeRef {
+    pub repository: PathBuf,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

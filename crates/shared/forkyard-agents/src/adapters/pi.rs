@@ -221,8 +221,21 @@ export default function forkyard(pi) {
   }
   // Transcript entries finalize streamed messages. Defer errors until settlement:
   // an automatic retry may recover. Never copy model reasoning.
-  pi.on('message_end', async (event) => {
+  pi.on('message_end', async (event, ctx) => {
     if (event.message.role === 'assistant') {
+      try {
+        const path = process.env.FORKYARD_USAGE_PATH;
+        if (path) {
+          const usage = ctx?.getContextUsage?.();
+          const context = {tokens:usage?.tokens, capacity:usage?.contextWindow,
+            estimated:true, last_request:event.message.usage?.totalTokens};
+          if (context.tokens != null || context.last_request != null) {
+            const tmp = path + '.' + randomUUID();
+            writeFileSync(tmp, JSON.stringify({context}), {mode:0o600});
+            renameSync(tmp, path);
+          }
+        }
+      } catch { /* Usage reporting must not interrupt a turn. */ }
       lastError = event.message.stopReason === 'error'
         ? (event.message.errorMessage || 'Pi model request failed') : undefined;
       assistantMessageId = undefined;
@@ -248,6 +261,7 @@ mod tests {
                 .arg(&test)
                 .arg(&extension)
                 .env("FORKYARD_HOOK_DIR", directory.path().join(role))
+                .env("FORKYARD_USAGE_PATH", directory.path().join("usage.json"))
                 .env("FORKYARD_HELPER", "/path with spaces/forkyard")
                 .env("FORKYARD_CONTROL_ADDR", "127.0.0.1:12345")
                 .env("FORKYARD_CONTROL_TOKEN", "test-token")

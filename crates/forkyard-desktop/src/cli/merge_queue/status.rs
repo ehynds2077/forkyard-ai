@@ -284,6 +284,7 @@ mod tests {
                     local_branch: None,
                 }],
                 summary: String::new(),
+                state_since: 0,
                 agent: None,
                 result: Some("Landed 01234567".into()),
                 progress: vec![],

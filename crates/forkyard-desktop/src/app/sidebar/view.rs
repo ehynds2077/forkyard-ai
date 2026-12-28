@@ -1,10 +1,12 @@
 //! The sidebar's one layout. It only reports what was asked for: the app acts.
+mod runs;
 use super::model::{Model, ProjectRows};
 use crate::{
     app::{
         navigation::Action,
         panes::{ProjectFilter, WorkspaceView},
     },
+    project::icon,
     session::{
         activity::Activity,
         management::{self, SessionAction},
@@ -32,6 +34,8 @@ pub enum Event {
     Session(SessionAction),
     NewSession(ProjectId),
     ProjectActive(ProjectId, bool),
+    RenameProject(ProjectId),
+    ProjectIcon(ProjectId),
     MergeQueue(ProjectId),
     Worktrees(ProjectId),
     DeleteProject(ProjectId),
@@ -45,6 +49,8 @@ pub enum Nav {
 
 /// The space left and right of every row.
 const PAD: f32 = 14.0;
+/// The width of a project's icon.
+const ICON: f32 = 18.0;
 /// Below this height the project tree gets the room the factory would take.
 const SCENE_FROM: f32 = 560.0;
 
@@ -56,6 +62,8 @@ struct View<'a> {
     controller: Option<&'a Controller>,
     preview: bool,
     tree_id: egui::Id,
+    /// The project whose sessions can be given the todo being dragged.
+    todo_from: Option<ProjectId>,
     event: Option<Event>,
 }
 
@@ -75,6 +83,7 @@ pub fn show(
         controller,
         preview,
         tree_id: ui.make_persistent_id("sidebar_tree"),
+        todo_from: crate::todo::dragged_to_sessions_of(ui.ctx()),
         event: None,
     };
     view.layout(ui);
@@ -254,6 +263,12 @@ impl View<'_> {
                 ui.close();
                 self.send(Event::Search);
             }
+            for extension in crate::app::extensions::Builtin::ALL {
+                if ui.button(extension.title()).clicked() {
+                    ui.close();
+                    self.navigate(Action::Extension(extension));
+                }
+            }
             ui.separator();
             if ui
                 .add(egui::Button::new("New session…").shortcut_text(format!("{command}N")))
@@ -296,10 +311,7 @@ impl View<'_> {
             let (label, tooltip) = match nav {
                 Nav::Dashboard => (
                     "Dashboard",
-                    format!(
-                        "Dashboard · {} working · {} waiting",
-                        self.model.working, self.model.waiting
-                    ),
+                    dashboard_tooltip(self.model.working, &self.model.waiting_titles),
                 ),
                 Nav::Tab(item) => (
                     item.label(),
@@ -367,61 +379,17 @@ impl View<'_> {
                 .layout_no_wrap(label.to_owned(), font.clone(), ink)
                 .size()
                 .x;
-            title.max.x = self.counts(ui, title, name) - 8.0;
+            title.max.x = dashboard_badges(
+                ui,
+                title,
+                name,
+                self.settings.dashboard_badge_size,
+                self.model.working,
+                self.model.waiting,
+            ) - 8.0;
         }
         line(ui, title, label, font, ink);
         response
-    }
-
-    /// The working and waiting counts at the right of Dashboard. Returns
-    /// where they start. In a narrow sidebar they close up, and then the
-    /// working count gives way, so the row always keeps its `name`.
-    fn counts(&self, ui: &Ui, rect: Rect, name: f32) -> f32 {
-        const MARK: f32 = 13.0;
-        let number = |count: usize| {
-            let value = if count > 99 {
-                "99+".to_owned()
-            } else {
-                count.to_string()
-            };
-            ui.painter()
-                .layout_no_wrap(value, theme::mono_medium(12.0), theme::body())
-        };
-        let waiting = number(self.model.waiting);
-        let working = number(self.model.working);
-        let width = |galley: &std::sync::Arc<egui::Galley>| MARK + 4.0 + galley.size().x;
-        let room = rect.width() - name - 8.0;
-        let both = |gap: f32| width(&waiting) + gap + width(&working);
-        let (gap, show_working) = if both(11.0) <= room {
-            (11.0, true)
-        } else if both(6.0) <= room {
-            (6.0, true)
-        } else {
-            (0.0, false)
-        };
-        // Draws one count ending at `right`, and returns where it starts.
-        let place = |right: f32, galley: std::sync::Arc<egui::Galley>, working: bool| {
-            let left = right - galley.size().x;
-            ui.painter().galley(
-                pos2(left, rect.center().y - galley.size().y * 0.5),
-                galley,
-                theme::body(),
-            );
-            let center = pos2(left - 4.0 - MARK * 0.5, rect.center().y);
-            if !working {
-                art::waiting(ui, center);
-            } else if self.model.working == 0 {
-                Icon::WORKING.paint(ui, center, 11.9, theme::faint());
-            } else {
-                art::working(ui, center, 11.9);
-            }
-            center.x - MARK * 0.5
-        };
-        let mut x = place(rect.right(), waiting, false);
-        if show_working {
-            x = place(x - gap, working, true);
-        }
-        x
     }
 
     fn managers(&mut self, ui: &mut Ui) {
@@ -447,39 +415,44 @@ impl View<'_> {
             pos2(rect.right() - 9.0 - 12.0, rect.center().y),
             vec2(24.0, 26.0),
         );
+        let filter_button = add.translate(vec2(-26.0, 0.0));
         let label = Rect::from_min_max(
             pos2(rect.left() + 9.0, rect.top()),
-            pos2(add.left() - 4.0, rect.bottom()),
+            pos2(filter_button.left() - 4.0, rect.bottom()),
         );
-        let title = format!("{} projects", filter.label());
-        let filtered = self.model.layouts.show_archived_sessions || filter != ProjectFilter::Active;
-        let size = ui
-            .painter()
-            .layout_job(theme::label_job(&title, theme::dim()))
-            .size();
-        let text = Rect::from_min_size(pos2(label.left(), label.center().y - size.y * 0.5), size)
-            .intersect(label);
-        // The heading names the projects shown, and choosing which is its menu.
+        let mut title = theme::label_job(&format!("{} projects", filter.label()), theme::dim());
+        title.wrap = egui::text::TextWrapping::truncate_at_width(label.width());
+        let galley = ui.painter().layout_job(title);
+        ui.painter().galley(
+            pos2(label.left(), label.center().y - galley.size().y * 0.5),
+            galley,
+            theme::dim(),
+        );
+
         let filters = ui.interact(
-            text.expand2(vec2(4.0, 6.0)),
+            filter_button,
             ui.scope_id().with("project_filters"),
             Sense::click(),
         );
-        let ink = if hot(&filters) {
-            theme::title()
-        } else if filtered {
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&filters));
+        if hot(&filters) || open {
+            ui.painter().rect_filled(filter_button, 6, theme::hover());
+        }
+        // The accent says the list is not the usual one.
+        let filtered = self.model.layouts.show_archived_sessions || filter != ProjectFilter::Active;
+        let ink = if filtered {
             theme::accent()
+        } else if hot(&filters) || open {
+            theme::title()
         } else {
-            theme::dim()
+            theme::subtle()
         };
-        let galley = ui.painter().layout_job(theme::label_job(&title, ink));
-        ui.painter()
-            .with_clip_rect(label)
-            .galley(text.min, galley, ink);
-        filters
-            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Project options"));
+        Icon::FILTER.paint(ui, filter_button.center(), 16.15, ink);
+        filters.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Filter projects")
+        });
         theme::popup_menu(&filters).show(|ui| self.project_filters(ui));
-        filters.on_hover_text("Choose which projects and sessions are listed");
+        filters.on_hover_text("Filter projects and sessions");
 
         let response = ui.interact(add, ui.scope_id().with("add_project"), Sense::click());
         if hot(&response) {
@@ -548,7 +521,7 @@ impl View<'_> {
                     note(ui, "No projects yet");
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
-                        if ui.link("Add a folder").clicked() {
+                        if ui.link("Add a project").clicked() {
                             self.navigate(Action::NewProject);
                         }
                     });
@@ -599,6 +572,11 @@ impl View<'_> {
         );
         let (rect, _) = row(ui, 39.0, Sense::hover());
         let hovered = ui.rect_contains_pointer(rect);
+        // A todo held over its folded project unfolds it, to reach a session.
+        // Let go on the project's own row, it starts a new one.
+        if hovered && !state.is_open() && self.todo_from == Some(project.id) {
+            state.set_open(true);
+        }
         let toggle = Rect::from_min_size(
             pos2(rect.left() + 10.0, rect.center().y - 10.0),
             vec2(20.0, 20.0),
@@ -617,9 +595,15 @@ impl View<'_> {
             Sense::click(),
         );
         title.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, true, rows.selected, &project.name)
+            let mut label = project.name.clone();
+            if rows.merge_step.is_some() {
+                label.push_str(", merge in progress");
+            }
+            egui::WidgetInfo::selected(egui::Role::Button, true, rows.selected, label)
         });
         let surface = rect.shrink2(vec2(0.0, 2.0));
+        // A todo dragged off the project's list starts a session when dropped here.
+        crate::todo::project_row(ui, project.id, surface);
         if on_page {
             ui.painter().rect_filled(surface, 7, theme::select());
         } else if hot(&title) {
@@ -654,9 +638,22 @@ impl View<'_> {
         fold.on_hover_text(hint);
 
         let mut text = name;
+        if let Some(icon) = self.model.icons.and_then(|icons| icons.get(project.id)) {
+            let place = Rect::from_center_size(
+                pos2(text.left() + ICON * 0.5, rect.center().y),
+                vec2(ICON, ICON),
+            );
+            let tint = if project.inactive { 130 } else { 255 };
+            icon::paint(ui, icon, place, egui::Color32::from_white_alpha(tint));
+            text.min.x += ICON + 8.0;
+        }
         if rows.working_children > 0 {
             art::working(ui, pos2(text.right() - 6.5, rect.center().y), 11.9);
             text.max.x -= 13.0 + 6.0;
+        }
+        if rows.merge_step.is_some() {
+            art::merging(ui, pos2(text.right() - 8.0, rect.center().y));
+            text.max.x -= 16.0 + 6.0;
         }
         if project.inactive {
             text.max.x = ui
@@ -723,7 +720,7 @@ impl View<'_> {
         }
 
         state.show_body_unindented(ui, |ui| {
-            if rows.count == 0 {
+            if rows.count == 0 && rows.runs.is_empty() {
                 let label = if self.model.layouts.show_archived_sessions {
                     "No sessions yet"
                 } else {
@@ -738,20 +735,30 @@ impl View<'_> {
                     theme::dim(),
                 );
             }
+            for run in rows.runs.iter().filter(|r| !r.past) {
+                self.run_row(ui, rows, run);
+            }
             self.sessions(ui, rows, None, 0);
+            self.past_runs(ui, rows);
             ui.add_space(6.0);
         });
     }
 
     fn project_action(&mut self, response: Response, rows: &ProjectRows<'_>) {
         let project = rows.project;
-        let response = response.on_hover_text(format!(
-            "{}\n{}\n{} sessions · {} working\nOpen the project's page",
+        let mut hint = format!(
+            "{}\n{}\n{} sessions · {} working",
             project.name,
             project.repository.display(),
             rows.count,
             rows.working_children
-        ));
+        );
+        if let Some(step) = rows.merge_step {
+            hint.push_str("\nMerge queue · ");
+            hint.push_str(if step.is_empty() { "In progress" } else { step });
+        }
+        hint.push_str("\nOpen the project's page");
+        let response = response.on_hover_text(hint);
         if response.clicked() {
             self.navigate(Action::Project(project.id));
         }
@@ -775,18 +782,28 @@ impl View<'_> {
             return;
         };
         for session in sessions {
-            let id = Some(session.id);
-            if rows.children.contains_key(&id) {
-                let mut state = CollapsingState::load_with_default_open(
-                    ui.ctx(),
-                    self.tree_id.with(("subsessions", session.id)),
-                    true,
-                );
-                self.session(ui, session, depth, Some(&mut state));
-                state.show_body_unindented(ui, |ui| self.sessions(ui, rows, id, depth + 1));
-            } else {
-                self.session(ui, session, depth, None);
-            }
+            self.session_branch(ui, rows, session, depth);
+        }
+    }
+
+    fn session_branch(
+        &mut self,
+        ui: &mut Ui,
+        rows: &ProjectRows<'_>,
+        session: &Session,
+        depth: usize,
+    ) {
+        let id = Some(session.id);
+        if rows.children.contains_key(&id) {
+            let mut state = CollapsingState::load_with_default_open(
+                ui.ctx(),
+                self.tree_id.with(("subsessions", session.id)),
+                true,
+            );
+            self.session(ui, session, depth, Some(&mut state));
+            state.show_body_unindented(ui, |ui| self.sessions(ui, rows, id, depth + 1));
+        } else {
+            self.session(ui, session, depth, None);
         }
     }
 
@@ -801,7 +818,16 @@ impl View<'_> {
     ) {
         let active = self.model.active == Some(session.id);
         let activity = &self.model.activity[&session.id];
-        let (rect, _) = row(ui, 33.0, Sense::hover());
+        let member = self.model.members.get(&session.id);
+        let display = if let Some(m) = member
+            && (session.title.eq_ignore_ascii_case("agent")
+                || session.title == m.node.session_title())
+        {
+            m.node.display_title()
+        } else {
+            std::borrow::Cow::Borrowed(session.title.as_str())
+        };
+        let (rect, _) = row(ui, if member.is_some() { 47. } else { 33. }, Sense::hover());
         let hovered = ui.rect_contains_pointer(rect);
         let column = Rect::from_min_size(
             pos2(rect.left() + 13.0 + 20.0 * depth as f32, rect.top()),
@@ -853,14 +879,22 @@ impl View<'_> {
                 );
             }
         }
+        // A todo dragged off the project's list can be dropped here.
+        crate::todo::session_row(ui, session.id, link);
         let title = Rect::from_min_max(link.min, pos2(slot.left() - 2.0, link.bottom()));
         let response = ui.interact(
             title,
             ui.scope_id().with(("session", session.id)),
             Sense::click(),
         );
+        let status_label = activity.status_label();
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Button, true, active, &session.title)
+            egui::WidgetInfo::selected(
+                egui::Role::Button,
+                true,
+                active,
+                format!("{display}, {status_label}"),
+            )
         });
         if active {
             ui.painter().rect_filled(link, 6, theme::select());
@@ -898,23 +932,54 @@ impl View<'_> {
         } else {
             theme::subtle()
         };
-        line(
-            ui,
-            text,
-            &session.title,
-            theme::font(13.0, Weight::Regular),
-            ink,
-        );
+        let branch = session.worktree.as_ref().map_or("", |w| w.branch.as_str());
+        if let Some(m) = member {
+            let mut detail = m
+                .node
+                .preset
+                .as_deref()
+                .or_else(|| {
+                    session
+                        .model_options
+                        .as_ref()
+                        .and_then(|m| m.model.as_deref())
+                })
+                .unwrap_or(session.provider.label())
+                .to_owned();
+            if m.node.kind == forkyard_core::workflow::Kind::Worktree {
+                detail = "Worktree".into();
+            }
+            if m.attempt > 1 {
+                detail.push_str(&format!(" · Try {}", m.attempt));
+            }
+            if !branch.is_empty() {
+                detail.push_str(" · ");
+                detail.push_str(branch);
+            }
+            line(
+                ui,
+                text.translate(vec2(0., 9.)),
+                &detail,
+                theme::font(11., Weight::Regular),
+                theme::dim(),
+            );
+            text = text.translate(vec2(0., -8.));
+        }
+        line(ui, text, &display, theme::font(13.0, Weight::Regular), ink);
         let response = response.on_hover_text(format!(
-            "{}\n{} — {}\n{}",
-            session.title,
+            "{}\n{} — {status_label}\n{}{}",
+            display,
             if session.kind == SessionKind::Terminal {
                 "Shell"
             } else {
                 session.provider.label()
             },
-            activity.label,
-            activity.detail
+            activity.detail,
+            if member.is_some() && !branch.is_empty() {
+                format!("\n{branch}")
+            } else {
+                String::new()
+            }
         ));
         if response.double_clicked() {
             self.send(Event::Session(SessionAction::Rename(session.id)));
@@ -940,7 +1005,7 @@ impl View<'_> {
                 .frame_when_inactive(false),
         )
         .ui(&mut corner, |ui| self.session_menu(ui, session));
-        let name = format!("Actions for {}", session.title);
+        let name = format!("Actions for {display}");
         actions.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         if hovered || actions.has_focus() {
             let ink = if hot(&actions) {
@@ -966,11 +1031,68 @@ impl View<'_> {
     }
 }
 
+/// What is going on, at the right of Dashboard: how many agents work, in a
+/// turning ring, and how many wait for the user, in a filled badge. Neither
+/// is drawn at zero. Returns where they start. In a narrow sidebar the ring
+/// gives way, so the row always keeps its `name`.
+pub(crate) fn dashboard_badges(
+    ui: &Ui,
+    rect: Rect,
+    name: f32,
+    size: f32,
+    working: usize,
+    waiting: usize,
+) -> f32 {
+    const GAP: f32 = 6.0;
+    let mut right = rect.right_center();
+    if waiting > 0 {
+        art::waiting_badge(ui, right, size, waiting);
+        right.x -= art::badge_width(ui, size, waiting);
+    }
+    if working > 0 {
+        let end = right - vec2(if waiting > 0 { GAP } else { 0.0 }, 0.0);
+        let start = end.x - art::badge_width(ui, size, working);
+        if waiting == 0 || start >= rect.left() + name + 8.0 {
+            art::working_badge(ui, end, size, working);
+            right.x = start;
+        }
+    }
+    right.x
+}
+
+/// What the marks on Dashboard stand for, naming the sessions that wait.
+pub(super) fn dashboard_tooltip(working: usize, waiting: &[&str]) -> String {
+    const NAMED: usize = 5;
+    let mut lines = vec![];
+    if !waiting.is_empty() {
+        lines.push(format!("{} waiting for you:", waiting.len()));
+        lines.extend(waiting.iter().take(NAMED).map(|title| format!("• {title}")));
+        if waiting.len() > NAMED {
+            lines.push(format!("and {} more", waiting.len() - NAMED));
+        }
+    }
+    if working > 0 {
+        lines.push(format!("{working} working"));
+    }
+    if lines.is_empty() {
+        lines.push("No agents working or waiting for you".into());
+    }
+    lines.join("\n")
+}
+
 fn status(ui: &Ui, center: Pos2, activity: &Activity) {
     if activity.working {
         art::working(ui, center, 12.75);
     } else if activity.waiting_for_user() {
         art::waiting(ui, center);
+    } else if activity.lounging() {
+        let blue = theme::lounge();
+        ui.painter().circle(
+            center,
+            3.0,
+            blue.gamma_multiply(0.16),
+            egui::Stroke::new(1.0, blue.gamma_multiply(0.8)),
+        );
     }
 }
 
@@ -982,6 +1104,14 @@ pub fn project_menu(ui: &mut Ui, project: &Project, workspace: &Workspace) -> Op
     };
     let id = project.id;
     let event = if ui
+        .add_enabled(project.is_user_project(), egui::Button::new("Rename…"))
+        .on_disabled_hover_text("Forkyard names this project itself.")
+        .clicked()
+    {
+        Event::RenameProject(id)
+    } else if project.is_user_project() && ui.button("Change icon…").clicked() {
+        Event::ProjectIcon(id)
+    } else if ui
         .button(label)
         .on_hover_text("Changes sidebar visibility. Sessions and running agents are unaffected.")
         .clicked()

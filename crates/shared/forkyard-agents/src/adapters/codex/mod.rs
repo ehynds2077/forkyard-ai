@@ -16,6 +16,11 @@ use std::{
 
 pub struct CodexAdapter;
 
+/// One metadata query for the local CLI account, shared across all sessions.
+pub fn account_limits(cwd: &Path) -> Result<Vec<crate::usage::Window>> {
+    catalog::account_limits(&CodexAdapter.query_plan(cwd))
+}
+
 const HOME: ConversationStore = ConversationStore {
     variable: "CODEX_HOME",
     folder: ".codex",

@@ -117,6 +117,16 @@ impl MetadataClient {
     }
 }
 
+pub(super) fn account_limits(plan: &LaunchPlan) -> Result<Vec<crate::usage::Window>> {
+    const LIMITS: Purpose = Purpose {
+        start: "Could not start Codex to read usage",
+        silent: "Codex did not report usage",
+    };
+    let result =
+        MetadataClient::connect(plan, &LIMITS)?.request("account/rateLimits/read", json!({}))?;
+    Ok(crate::usage::codex_limits(&result))
+}
+
 pub(super) fn conversations(plan: &LaunchPlan) -> Result<Vec<SavedConversation>> {
     let mut client = MetadataClient::connect(plan, &SESSIONS)?;
     let mut cursor = None::<String>;

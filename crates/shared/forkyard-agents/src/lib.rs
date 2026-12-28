@@ -6,6 +6,7 @@ mod json_lines;
 mod models;
 mod process;
 mod providers;
+pub mod usage;
 pub use adapters::*;
 pub use conversations::*;
 pub use events::*;

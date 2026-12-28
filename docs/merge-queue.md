@@ -9,7 +9,12 @@ forkyard merge-queue enqueue --summary "Add CSV export"
 forkyard merge-queue status --watch --mine
 ```
 
-You can also choose **Add to merge queue** from a session's menu. **Merge queue…** in the project's menu shows progress and results, and can retry or remove a blocked item.
+You can also choose **Add to merge queue** from a session's menu.
+
+On the project's **Merge queue** tab, follow the current merge, see what's
+next, check why an item is blocked and review recent results. Choose
+**Show checks** to see the command for the current merge. To retry or remove
+an item or change settings, open **Merge queue…** in the project's menu.
 
 ## Setup
 

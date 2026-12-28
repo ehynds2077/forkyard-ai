@@ -9,7 +9,7 @@ use crate::{
     backend::{ScreenshotRequest, SessionState, Snapshot},
     terminal::TerminalKey,
 };
-use forkyard_core::{Provider, SessionId};
+use forkyard_core::{AgentPreset, Provider, SessionId};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -35,6 +35,8 @@ struct Visible<'a> {
     terminals: Vec<Terminal>,
     default_worktree: bool,
     default_provider: Option<Provider>,
+    default_preset: &'a Option<String>,
+    agent_presets: &'a [AgentPreset],
     companion_enabled: bool,
     pairing: &'a Value,
     notice: &'a Option<String>,
@@ -92,6 +94,8 @@ impl Changes {
             terminals,
             default_worktree: snapshot.default_worktree,
             default_provider: snapshot.default_provider,
+            default_preset: &snapshot.default_preset,
+            agent_presets: &snapshot.agent_presets,
             companion_enabled: snapshot.companion_enabled,
             pairing: &snapshot.pairing,
             notice: &snapshot.notice,
@@ -152,6 +156,8 @@ mod tests {
             terminals: vec![],
             default_worktree: true,
             default_provider: None,
+            default_preset: None,
+            agent_presets: vec![],
             companion_enabled: false,
             pairing: Value::String("closed".into()),
             notice: None,

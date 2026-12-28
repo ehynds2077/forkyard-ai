@@ -5,6 +5,7 @@ mod claude;
 mod codex;
 mod opencode;
 mod pi;
+pub use codex::account_limits;
 
 use crate::{
     AgentEventKind, ConversationStore, LaunchPlan, ModelCatalog, SavedConversation, Transport,
@@ -195,6 +196,18 @@ pub trait AgentAdapter: Sync {
         std::fs::create_dir_all(context.session_directory.join("inbox"))?;
         let mut plan = self.terminal_plan(&context.folders[0], "");
         plan.args.clear();
+        if matches!(
+            self.provider(),
+            Provider::Claude | Provider::Pi | Provider::OpenCode
+        ) {
+            plan.env.insert(
+                "FORKYARD_USAGE_PATH".into(),
+                context
+                    .session_state_directory
+                    .join("usage.json")
+                    .into_os_string(),
+            );
+        }
         plan.env.insert(
             "FORKYARD_HOOK_DIR".into(),
             context.session_directory.join("inbox").into_os_string(),

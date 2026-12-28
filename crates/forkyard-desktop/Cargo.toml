@@ -28,14 +28,16 @@ eframe = { version = "0.37", default-features = false, features = ["accesskit", 
 # eframe does not forward this feature; egui uses these fonts as the last fallback.
 egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
 fs2 = "0.4.3"
+sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
 walkdir = "2.5"
 dirs = "6.0"
 tempfile.workspace = true
 png = "0.18"
-image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "ico", "jpeg", "png", "webp"] }
 rfd = "0.17.2"
 open = "5"
 url = "2"
+resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

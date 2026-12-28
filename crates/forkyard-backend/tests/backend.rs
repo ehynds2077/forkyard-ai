@@ -35,6 +35,10 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_session(|_| {})
+    }
+    /// The same, with its session changed before the backend starts.
+    fn with_session(prepare: impl FnOnce(&mut forkyard_core::Session)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::default();
         let project = workspace
@@ -52,6 +56,7 @@ impl Fixture {
         let question = workspace
             .ask_user(session, "Which approach?".into())
             .unwrap();
+        prepare(workspace.session_mut(session).unwrap());
         Store::new(dir.path().join("workspace.json"))
             .save(&workspace)
             .unwrap();
@@ -569,12 +574,88 @@ fn session_creation_from_api_uses_backend_and_is_shared() {
             isolated: false,
             base_branch: None,
             parent: None,
+            todo: None,
         })
         .unwrap();
     eventually(|| {
         b.poll();
         b.workspace.session(id).is_ok()
     });
+    a.stop_session(id).unwrap();
+}
+
+#[test]
+fn a_session_started_for_a_todo_has_the_todo_from_the_start() {
+    use forkyard_core::{TodoKind, TodoOwner};
+    let fixture = Fixture::new();
+    let mut a = fixture.client();
+    let mut b = fixture.client();
+    let project = a.workspace.projects[0].id;
+    let list = TodoOwner::Project(project);
+    let todo = a
+        .add_todo(list, TodoKind::Todo, "Fix the sidebar", "", vec![])
+        .unwrap();
+    let note = a
+        .add_todo(list, TodoKind::Note, "Uses egui", "", vec![])
+        .unwrap();
+    let request = |todo| SessionRequest {
+        model_options: None,
+        project_id: project,
+        title: "Sidebar".into(),
+        prompt: "Fix the sidebar".into(),
+        provider: Provider::Claude,
+        kind: SessionKind::Terminal,
+        role: SessionRole::Worker,
+        isolated: false,
+        base_branch: None,
+        parent: None,
+        todo: Some(todo),
+    };
+
+    // A backend that would start the session and leave the todo is not asked to.
+    let mut older = fixture.endpoint.clone();
+    older
+        .capabilities
+        .retain(|capability| capability != "todo_new_session_v1");
+    let error = connection::exchange(
+        &older,
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Command::CreateSession(request(todo)),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("Update the Forkyard backend to start a session with a todo")
+    );
+
+    // No session is started for what it cannot be given, such as a note.
+    let sessions = a.workspace.sessions.len();
+    let error = a.create_session(request(note)).unwrap_err();
+    assert!(format!("{error:#}").contains("The new session could not be given the todo"));
+    assert_eq!(a.workspace.sessions.len(), sessions);
+    assert_eq!(a.workspace.todos(list).count(), 2);
+
+    let id = a.create_session(request(todo)).unwrap();
+    let mine = TodoOwner::Session(id);
+    assert_eq!(
+        a.workspace.todos(mine).map(|t| t.id).collect::<Vec<_>>(),
+        [todo]
+    );
+    eventually(|| {
+        b.poll();
+        b.workspace.session(id).is_ok() && b.workspace.todos(mine).count() == 1
+    });
+    let persisted = Store::new(fixture.dir.path().join("workspace.json"))
+        .load()
+        .unwrap();
+    assert_eq!(persisted.todos(mine).count(), 1);
+    assert_eq!(
+        persisted.todos(list).map(|t| t.id).collect::<Vec<_>>(),
+        [note]
+    );
     a.stop_session(id).unwrap();
 }
 
@@ -696,6 +777,113 @@ fn project_activity_is_shared_and_persisted_without_stopping_sessions() {
 }
 
 #[test]
+fn a_renamed_project_is_shared_and_persisted_and_its_sessions_go_on() {
+    let fixture = Fixture::new();
+    let mut a = fixture.client();
+    let mut b = fixture.client();
+    let project = a.workspace.projects[0].id;
+    let folder = a.workspace.projects[0].repository.clone();
+    let before = fixture.snapshot();
+    let terminal = &before.terminals[0];
+    assert!(terminal.alive);
+
+    // A backend from before projects could be renamed is not asked to.
+    let mut incompatible = fixture.endpoint.clone();
+    incompatible
+        .capabilities
+        .retain(|capability| capability != "project_rename_v1");
+    let error = connection::exchange(
+        &incompatible,
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Command::RenameProject {
+            project,
+            name: "Back office".into(),
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("Update the Forkyard backend to rename projects")
+    );
+
+    a.rename_project(project, " Back office ").unwrap();
+    assert_eq!(a.workspace.projects[0].name, "Back office");
+    eventually(|| {
+        b.poll();
+        b.workspace.projects[0].name == "Back office"
+    });
+    let persisted = Store::new(fixture.dir.path().join("workspace.json"))
+        .load()
+        .unwrap();
+    assert_eq!(persisted.projects[0].name, "Back office");
+    assert_eq!(persisted.projects[0].repository, folder);
+    assert_eq!(
+        persisted.session(fixture.session).unwrap().project_id,
+        project
+    );
+    let after = fixture.snapshot();
+    assert!(after.terminals[0].alive);
+    assert_eq!(after.terminals[0].process_id, terminal.process_id);
+    assert_eq!(after.terminals[0].generation, terminal.generation);
+
+    // A name the backend refuses changes nothing.
+    let error = a.rename_project(project, "  ").unwrap_err();
+    assert!(format!("{error:#}").contains("Give the project a name"));
+    assert_eq!(a.workspace.projects[0].name, "Back office");
+    assert!(a.rename_project(Uuid::new_v4(), "Nowhere").is_err());
+}
+
+#[test]
+fn a_projects_icon_is_shared_and_kept_with_the_workspace() {
+    use forkyard_core::ProjectIcon;
+    use forkyard_protocol::backend::NewProjectIcon;
+    let fixture = Fixture::new();
+    let mut a = fixture.client();
+    let mut b = fixture.client();
+    let project = a.workspace.projects[0].id;
+    assert_eq!(a.workspace.projects[0].icon, ProjectIcon::Automatic);
+
+    let mut older = fixture.endpoint.clone();
+    older.capabilities.retain(|c| c != "project_icon_v1");
+    let command = Command::SetProjectIcon {
+        project,
+        icon: NewProjectIcon::Hidden,
+    };
+    let error = connection::exchange(&older, Uuid::new_v4(), Uuid::new_v4(), command)
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("Update the Forkyard backend"));
+
+    let png = b"\x89PNG\r\n\x1a\nicon".to_vec();
+    a.set_project_icon(project, NewProjectIcon::Image(png.clone()))
+        .unwrap();
+    eventually(|| {
+        b.poll();
+        matches!(b.workspace.projects[0].icon, ProjectIcon::Image(_))
+    });
+    let saved = Store::new(fixture.dir.path().join("workspace.json"))
+        .load()
+        .unwrap();
+    let ProjectIcon::Image(id) = saved.projects[0].icon else {
+        panic!("The icon was not saved");
+    };
+    let path = ProjectIcon::image_path(id, fixture.dir.path());
+    assert_eq!(std::fs::read(path).unwrap(), png);
+
+    // An icon the backend refuses changes nothing.
+    for refused in [
+        NewProjectIcon::Image(b"text".to_vec()),
+        NewProjectIcon::File("icon.png".into()),
+    ] {
+        assert!(a.set_project_icon(project, refused).is_err());
+    }
+    assert_eq!(a.workspace.projects[0].icon, ProjectIcon::Image(id));
+}
+
+#[test]
 fn todo_images_and_order_are_shared_and_need_a_backend_that_keeps_them() {
     use forkyard_core::{MAX_TODO_IMAGE_BYTES, TodoKind, TodoOwner};
     use forkyard_protocol::backend::NewTodoImage;
@@ -759,6 +947,180 @@ fn todo_images_and_order_are_shared_and_need_a_backend_that_keeps_them() {
 }
 
 #[test]
+fn todo_sections_are_shared_and_persisted_and_need_a_backend_that_keeps_them() {
+    use forkyard_core::{TodoKind, TodoOwner};
+    let fixture = Fixture::new();
+    let mut a = fixture.client();
+    let mut b = fixture.client();
+    let list = TodoOwner::Project(a.workspace.projects[0].id);
+    let loose = a
+        .add_todo(list, TodoKind::Todo, "Loose", "", vec![])
+        .unwrap();
+    let keys = a
+        .add_todo(list, TodoKind::Todo, "Rotate the keys", "", vec![])
+        .unwrap();
+    let infra = a.add_todo_section(list, "Infrastructure").unwrap();
+    let urgent = a.add_todo_section(list, "Urgent").unwrap();
+    a.place_todo(keys, Some(infra), None).unwrap();
+    let ci = a.add_todo_to_section(list, infra, "Move CI").unwrap();
+    a.place_todo(ci, Some(infra), Some(keys)).unwrap();
+    a.rename_todo_section(infra, "Infra").unwrap();
+    a.move_todo_section(urgent, Some(infra)).unwrap();
+    let outline = |workspace: &forkyard_core::Workspace| {
+        let sections = workspace
+            .todo_sections(list)
+            .map(|section| section.name.clone())
+            .collect::<Vec<_>>();
+        let todos = workspace
+            .todos_by_section(list)
+            .iter()
+            .map(|todo| {
+                (
+                    todo.id,
+                    workspace.todo_section_name(todo).map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>();
+        (sections, todos)
+    };
+    let filed = Some("Infra".to_owned());
+    let expected = (
+        vec!["Urgent".to_owned(), "Infra".to_owned()],
+        vec![(loose, None), (ci, filed.clone()), (keys, filed)],
+    );
+    eventually(|| {
+        b.poll();
+        outline(&b.workspace) == expected
+    });
+    let saved = Store::new(fixture.dir.path().join("workspace.json"))
+        .load()
+        .unwrap();
+    assert_eq!(outline(&saved), expected);
+
+    // A name the list has already is refused, and nothing is added.
+    let error = b.add_todo_section(list, "urgent").unwrap_err();
+    assert!(error.to_string().contains("already has a section"));
+    // Deleting a section keeps what was filed under it.
+    b.delete_todo_section(infra).unwrap();
+    eventually(|| {
+        a.poll();
+        outline(&a.workspace)
+            == (
+                vec!["Urgent".to_owned()],
+                vec![(loose, None), (ci, None), (keys, None)],
+            )
+    });
+
+    let mut older = fixture.endpoint.clone();
+    older
+        .capabilities
+        .retain(|capability| capability != "todo_sections_v1");
+    let send = |command| connection::exchange(&older, Uuid::new_v4(), Uuid::new_v4(), command);
+    let add = |section| Command::AddTodo {
+        owner: list,
+        kind: TodoKind::Todo,
+        title: "Later".into(),
+        details: String::new(),
+        images: vec![],
+        section,
+    };
+    for refused in [
+        add(Some(urgent)),
+        Command::PlaceTodo {
+            todo: keys,
+            section: Some(urgent),
+            before: None,
+        },
+        Command::AddTodoSection {
+            owner: list,
+            name: "Someday".into(),
+        },
+        Command::RenameTodoSection {
+            section: urgent,
+            name: "Now".into(),
+        },
+        Command::MoveTodoSection {
+            section: urgent,
+            before: None,
+        },
+        Command::DeleteTodoSection(urgent),
+    ] {
+        let error = send(refused).err().unwrap();
+        assert!(error.to_string().contains("Update the Forkyard backend"));
+    }
+    // A todo in no section can still be added.
+    assert!(send(add(None)).unwrap().result.is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_todo_given_to_a_session_moves_to_its_list_and_reaches_its_agent() {
+    use forkyard_core::{SessionStatus, TodoKind, TodoOwner};
+    // An agent that has stopped, and so takes a message.
+    let fixture = Fixture::with_session(|session| session.status = SessionStatus::Idle);
+    let mut a = fixture.client();
+    let mut b = fixture.client();
+    let list = TodoOwner::Project(a.workspace.projects[0].id);
+    let todo = a
+        .add_todo(list, TodoKind::Todo, "Fix the sidebar", "", vec![])
+        .unwrap();
+    let assign = || Command::AssignTodo {
+        todo,
+        session: fixture.session,
+        text: "Take a look at this task: Fix the sidebar".into(),
+        generation: None,
+    };
+
+    // A backend from before todos could be handed over is not asked to.
+    let mut older = fixture.endpoint.clone();
+    older
+        .capabilities
+        .retain(|capability| capability != "todo_assignment_v1");
+    let error = connection::exchange(&older, Uuid::new_v4(), Uuid::new_v4(), assign())
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("Update the Forkyard backend"));
+    // Nor is an agent that was replaced since the viewer last looked.
+    let stale = Command::AssignTodo {
+        todo,
+        session: fixture.session,
+        text: "Stale".into(),
+        generation: Some(Uuid::new_v4()),
+    };
+    let refused = fixture.request(Uuid::new_v4(), Uuid::new_v4(), stale);
+    assert!(refused.result.is_err());
+    eventually(|| {
+        b.poll();
+        b.workspace.todos(list).count() == 1
+    });
+
+    a.assign_todo(
+        todo,
+        fixture.session,
+        "Take a look at this task: Fix the sidebar",
+    )
+    .unwrap();
+    let own = TodoOwner::Session(fixture.session);
+    assert!(a.workspace.todos(own).any(|item| item.id == todo));
+    eventually(|| {
+        b.poll();
+        b.workspace.todos(own).any(|item| item.id == todo) && b.workspace.todos(list).count() == 0
+    });
+    eventually(|| {
+        fixture.snapshot().terminals[0]
+            .frame
+            .as_ref()
+            .is_some_and(|frame| {
+                let mut state = forkyard_protocol::terminal::TerminalState::new(30, 100);
+                frame.clone().apply(&mut state);
+                state
+                    .contents()
+                    .contains("received:Take a look at this task: Fix the sidebar")
+            })
+    });
+}
+
+#[test]
 fn deleting_a_project_is_shared_and_stops_and_forgets_its_sessions() {
     let fixture = Fixture::new();
     let mut a = fixture.client();
@@ -812,6 +1174,41 @@ fn deleting_a_project_is_shared_and_stops_and_forgets_its_sessions() {
         saved.projects.is_empty() && saved.pending_session_deletions.is_empty()
     });
     assert!(!history.exists());
+}
+
+#[test]
+fn a_viewer_asks_about_the_worktrees_it_names_and_hears_which_are_being_removed() {
+    // The session's repository is not one Git can list, which only a scan of
+    // every worktree reports.
+    let fixture = Fixture::with_session(|session| {
+        session.worktree = Some(forkyard_core::ManagedWorktree {
+            path: "/missing/worktree".into(),
+            branch: "forkyard/missing".into(),
+            base_commit: String::new(),
+        });
+    });
+    let a = fixture.client();
+    let named = Command::InspectWorktrees {
+        worktrees: vec![worktrees::WorktreeRef {
+            repository: fixture.dir.path().join("elsewhere"),
+            path: fixture.dir.path().join("worktrees/elsewhere/gone"),
+        }],
+    };
+    let answer: worktrees::Inventory = a.rpc().call(named.clone()).unwrap();
+    assert!(answer.entries.is_empty() && answer.errors.is_empty() && !answer.busy);
+    assert_eq!(answer.removing, Some(vec![]));
+    let listing: worktrees::Inventory = a.rpc().call(Command::ListWorktrees).unwrap();
+    assert_eq!(listing.removing, Some(vec![]));
+    assert_eq!(listing.errors.len(), 1);
+
+    // A backend from before it could check by name is asked to scan them all.
+    let mut older = fixture.endpoint.clone();
+    older
+        .capabilities
+        .retain(|capability| capability != "worktree_inspect_v1");
+    let reply = connection::exchange(&older, Uuid::new_v4(), Uuid::new_v4(), named).unwrap();
+    let scanned: worktrees::Inventory = serde_json::from_value(reply.result.unwrap()).unwrap();
+    assert_eq!(scanned.errors.len(), 1);
 }
 
 #[test]
@@ -873,7 +1270,7 @@ fn viewers_can_set_and_clear_the_default_agent_independently_of_worktrees() {
     let mut second = fixture.client();
     assert_eq!(first.default_provider(), None);
     first
-        .set_session_defaults(Some(Provider::OpenCode), None)
+        .set_session_defaults(Some(Provider::OpenCode), None, None)
         .unwrap();
     eventually(|| {
         second.poll();
@@ -881,7 +1278,7 @@ fn viewers_can_set_and_clear_the_default_agent_independently_of_worktrees() {
     });
     second.set_default_worktree(false).unwrap();
     assert_eq!(second.default_provider(), Some(Provider::OpenCode));
-    first.set_session_defaults(None, None).unwrap();
+    first.set_session_defaults(None, None, None).unwrap();
     let reopened = fixture.client();
     assert_eq!(reopened.default_provider(), None);
     assert!(!reopened.default_worktree());
@@ -891,6 +1288,81 @@ fn viewers_can_set_and_clear_the_default_agent_independently_of_worktrees() {
             .default_provider,
         None
     );
+}
+
+#[test]
+fn viewers_share_agent_presets_and_a_default_that_follows_its_preset() {
+    use forkyard_core::AgentPreset;
+    let preset = |name: &str, provider, model: &str, effort: &str| AgentPreset {
+        name: name.into(),
+        provider,
+        model: model.into(),
+        reasoning_effort: effort.into(),
+    };
+    let fixture = Fixture::new();
+    let mut first = fixture.client();
+    let mut second = fixture.client();
+    assert!(first.agent_presets().is_empty() && first.default_preset().is_none());
+    let deep = preset("Deep", Provider::Claude, "opus", "high");
+    let quick = preset("Quick", Provider::Pi, "", "");
+    first
+        .set_agent_presets(vec![deep.clone(), quick.clone()])
+        .unwrap();
+    assert_eq!(first.agent_presets(), [deep.clone(), quick.clone()]);
+    eventually(|| {
+        second.poll();
+        second.agent_presets() == [deep.clone(), quick.clone()]
+    });
+
+    // A preset can be what new sessions start with. Its agent is then the
+    // default one. A name that is not saved is refused.
+    second
+        .set_session_defaults(None, Some("Deep"), None)
+        .unwrap();
+    assert_eq!(second.default_preset(), Some(&deep));
+    assert_eq!(second.default_provider(), Some(Provider::Claude));
+    assert!(
+        second
+            .set_session_defaults(None, Some("Gone"), None)
+            .is_err()
+    );
+    assert_eq!(second.default_preset(), Some(&deep));
+
+    // The default follows its preset to another agent, and is that agent
+    // alone once the preset is removed.
+    let moved = preset("Deep", Provider::Codex, "", "max");
+    second
+        .set_agent_presets(vec![quick.clone(), moved.clone()])
+        .unwrap();
+    assert_eq!(second.agent_presets(), [quick.clone(), moved.clone()]);
+    assert_eq!(second.default_preset(), Some(&moved));
+    assert_eq!(second.default_provider(), Some(Provider::Codex));
+    second.set_agent_presets(vec![quick.clone()]).unwrap();
+    assert_eq!(second.default_preset(), None);
+    assert_eq!(second.default_provider(), Some(Provider::Codex));
+
+    // A list is kept whole or not at all: no two of a name, no model for an
+    // agent that cannot be started with one, nothing a session would refuse.
+    for refused in [
+        vec![quick.clone(), quick.clone()],
+        vec![preset("Model", Provider::Pi, "some-model", "")],
+        vec![preset("Effort", Provider::Antigravity, "", "high")],
+        vec![preset("", Provider::Codex, "", "")],
+        vec![quick.clone(), preset("Flag", Provider::Codex, "--yolo", "")],
+    ] {
+        assert!(first.set_agent_presets(refused).is_err());
+    }
+    // Choosing a plain agent again leaves the presets as they are.
+    first
+        .set_session_defaults(Some(Provider::OpenCode), None, None)
+        .unwrap();
+    let reopened = fixture.client();
+    assert_eq!(reopened.agent_presets(), std::slice::from_ref(&quick));
+    assert_eq!(reopened.default_preset(), None);
+    assert_eq!(reopened.default_provider(), Some(Provider::OpenCode));
+    let saved = forkyard_backend::settings::Settings::load(fixture.dir.path()).unwrap();
+    assert_eq!(saved.agent_presets, [quick]);
+    assert_eq!(saved.default_preset, None);
 }
 
 #[test]

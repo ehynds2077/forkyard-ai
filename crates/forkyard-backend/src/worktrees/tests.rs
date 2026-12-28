@@ -52,6 +52,28 @@ fn fixture(root: &Path) -> (TestController, SessionId, ManagedWorktree) {
     let controller = TestController::new(store, workspace, &data).unwrap();
     (controller, id, worktree)
 }
+/// Another archived session whose checkout is still in the fixture's repository.
+fn archived(controller: &mut Controller, title: &str) -> ManagedWorktree {
+    let project = controller.workspace.projects[0].id;
+    let repo = controller.workspace.projects[0].repository.clone();
+    let id = controller
+        .workspace
+        .create_session(project, title, "", Provider::Codex, SessionRole::Worker)
+        .unwrap();
+    let tree = forkyard_git::provision_worktree(
+        &repo,
+        "main",
+        &fresh(&controller.data_root.join("worktrees"), &repo),
+        id,
+    )
+    .unwrap();
+    let session = controller.workspace.session_mut(id).unwrap();
+    session.worktree = Some(tree.clone());
+    session.working_directory = Some(tree.path.clone());
+    session.status = SessionStatus::Idle;
+    controller.workspace.archive_session(id).unwrap();
+    tree
+}
 fn settle(controller: &mut Controller) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -401,6 +423,7 @@ fn deleting_a_project_removes_its_sessions_and_confirmed_worktrees_but_never_its
         merge: Some(MergeWork {
             sources: vec![source],
             summary: String::new(),
+            state_since: 0,
             agent: None,
             result: None,
             progress: vec![],
@@ -1283,4 +1306,97 @@ fn readable_and_legacy_layouts_resolve_their_owner() {
         None
     );
     assert_eq!(forkyard_git::branch_session(data, "main"), None);
+}
+
+#[test]
+fn only_the_worktrees_a_viewer_names_are_checked() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut controller, id, tree) = fixture(root.path());
+    controller.workspace.archive_session(id).unwrap();
+    let other = archived(&mut controller, "Other");
+    std::fs::write(other.path.join("draft.txt"), "keep").unwrap();
+    let repository = controller.workspace.projects[0].repository.clone();
+    let named = |path: &Path| WorktreeRef {
+        repository: repository.clone(),
+        path: path.to_path_buf(),
+    };
+    let inspect = |worktrees: &[WorktreeRef]| {
+        inspect(
+            &controller.workspace,
+            &controller.data_root,
+            &HashSet::new(),
+            worktrees,
+        )
+    };
+
+    let answer = inspect(&[named(&other.path)]);
+    assert!(answer.errors.is_empty());
+    let [entry] = answer.entries.as_slice() else {
+        panic!("expected only the named worktree: {:?}", answer.entries)
+    };
+    assert_eq!(normalized(&entry.path), normalized(&other.path));
+    assert!(!entry.inspection_pending);
+    assert!(entry.blocked.as_ref().unwrap().contains("untracked"));
+
+    let both = inspect(&[named(&tree.path), named(&other.path)]);
+    assert_eq!(both.entries.len(), 2);
+    assert!(both.entries.iter().all(|entry| !entry.inspection_pending));
+    assert!(both.entries.iter().any(|entry| entry.blocked.is_none()));
+
+    // Neither a checkout Git no longer registers nor one named with a
+    // repository Forkyard does not list is answered for.
+    let gone = named(&controller.data_root.join("worktrees/repository/gone"));
+    let elsewhere = WorktreeRef {
+        repository: root.path().join("elsewhere"),
+        path: tree.path.clone(),
+    };
+    for unknown in [gone, elsewhere] {
+        let answer = inspect(&[unknown]);
+        assert!(answer.entries.is_empty() && answer.errors.is_empty());
+    }
+}
+
+#[test]
+fn removals_chosen_in_a_row_take_turns_and_an_earlier_failure_stays_reported() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut controller, id, kept) = fixture(root.path());
+    controller.workspace.archive_session(id).unwrap();
+    let removed = archived(&mut controller, "Other");
+    std::fs::write(kept.path.join("draft.txt"), "keep").unwrap();
+
+    controller.remove_worktree(&kept.path, false).unwrap();
+    controller.remove_worktree(&removed.path, false).unwrap();
+    assert_eq!(
+        controller.removing_worktrees(),
+        [kept.path.clone(), removed.path.clone()]
+    );
+    let again = controller.remove_worktree(&removed.path, false);
+    assert!(again.unwrap_err().to_string().contains("already"));
+    settle(&mut controller);
+    assert!(kept.path.join("draft.txt").exists());
+    assert!(!removed.path.exists());
+    assert!(controller.removing_worktrees().is_empty());
+    // The second removal worked, and what Settings shows still explains the first.
+    let notice = controller.worktree_cleanup_notice.clone().unwrap();
+    assert!(notice.contains("Worktree retained") && notice.contains("untracked"));
+
+    // The next removal the user starts reports only itself.
+    std::fs::remove_file(kept.path.join("draft.txt")).unwrap();
+    controller.remove_worktree(&kept.path, false).unwrap();
+    settle(&mut controller);
+    assert!(!kept.path.exists());
+    let notice = controller.worktree_cleanup_notice.clone().unwrap();
+    assert!(notice.contains("complete"));
+}
+
+#[test]
+fn a_session_archived_with_its_terminals_still_stopping_is_reported_as_being_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut controller, id, tree) = fixture(root.path());
+    controller.workspace.archive_session(id).unwrap();
+    controller.workspace.pending_worktree_cleanup.push(id);
+    assert_eq!(controller.removing_worktrees(), [tree.path.as_path()]);
+    settle(&mut controller);
+    assert!(!tree.path.exists());
+    assert!(controller.removing_worktrees().is_empty());
 }

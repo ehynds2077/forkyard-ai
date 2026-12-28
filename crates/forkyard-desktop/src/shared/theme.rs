@@ -305,6 +305,34 @@ pub fn submit_key(input: &mut egui::InputState) -> bool {
     input.events.len() < events
 }
 
+/// The field of a dialog that renames something. The name is selected when
+/// the dialog opens, so that typing replaces it. Returns the field, and
+/// whether Enter was pressed in it.
+pub fn name_field(
+    ui: &mut egui::Ui,
+    id: &'static str,
+    name: &mut String,
+    select: &mut bool,
+) -> (egui::Response, bool) {
+    let id = egui::Id::unique(id);
+    let enter = ui.memory(|memory| memory.has_focus(id))
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+    let mut output = egui::TextEdit::singleline(name)
+        .id(id)
+        .desired_width(f32::INFINITY)
+        .show(ui);
+    if *select {
+        output.response.request_focus();
+        output
+            .state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::select_all_str(name)));
+        output.state.store(ui.ctx(), output.response.id);
+        *select = false;
+    }
+    (output.response.response, enter)
+}
+
 pub fn primary(text: &str) -> egui::Button<'_> {
     egui::Button::new(
         RichText::new(text)
@@ -429,6 +457,7 @@ pub enum FieldIcon {
     Agent,
     Model,
     Effort,
+    Preset,
 }
 
 impl FieldIcon {
@@ -438,6 +467,7 @@ impl FieldIcon {
             Self::Agent => live(),
             Self::Model => violet(),
             Self::Effort => wait(),
+            Self::Preset => orange(),
         }
     }
 }
@@ -513,6 +543,20 @@ pub fn paint_field_icon(ui: &egui::Ui, center: egui::Pos2, icon: FieldIcon, colo
             // A lightning bolt: two triangles, one over the other.
             fill(vec![at(2.2, -7.0), at(-4.6, 1.4), at(1.6, 1.4)]);
             fill(vec![at(-2.2, 7.0), at(-1.6, -1.4), at(4.6, -1.4)]);
+        }
+        FieldIcon::Preset => {
+            // A star: a pentagon with a triangle on each side. It sits a
+            // little low, where its points make it look centred.
+            let corner = |turns: f32, radius: f32| {
+                let angle = (turns / 10.0 - 0.25) * std::f32::consts::TAU;
+                at(radius * angle.cos(), 0.6 + radius * angle.sin())
+            };
+            let inner: Vec<_> = (0..5).map(|i| corner(2.0 * i as f32 + 1.0, 3.1)).collect();
+            for (i, &after) in inner.iter().enumerate() {
+                let before = inner[(i + 4) % 5];
+                fill(vec![before, corner(2.0 * i as f32, 7.2), after]);
+            }
+            fill(inner);
         }
     }
 }

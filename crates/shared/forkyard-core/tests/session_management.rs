@@ -260,6 +260,55 @@ fn deleting_a_project_takes_its_sessions_and_todos_and_leaves_other_projects_alo
 }
 
 #[test]
+fn a_project_takes_a_new_name_that_no_other_project_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("workspace.json"));
+    let (mut state, session) = fixture();
+    let project = state.session(session).unwrap().project_id;
+    let other = state
+        .add_project("Storefront", dir.path().join("storefront"), "main")
+        .unwrap();
+    let folder = state.projects[0].repository.clone();
+
+    state.rename_project(project, "  Back office \n").unwrap();
+    assert_eq!(state.projects[0].name, "Back office");
+    // Only the name changes: the folder, the sessions and their project stay.
+    assert_eq!(state.projects[0].repository, folder);
+    assert_eq!(state.session(session).unwrap().project_id, project);
+    store.save(&state).unwrap();
+    assert_eq!(store.load().unwrap().projects[0].name, "Back office");
+
+    for (name, problem) in [
+        ("  ", "Give the project a name"),
+        ("Back\noffice", "Use a single line for the project name"),
+        ("storefront", "Another project is already called storefront"),
+    ] {
+        let error = state.rename_project(project, name).unwrap_err();
+        assert_eq!(error.to_string(), problem);
+    }
+    assert_eq!(state.projects[0].name, "Back office");
+    // A project can change the case of its own name, or keep it.
+    state.rename_project(project, "back office").unwrap();
+    assert_eq!(state.projects[0].name, "back office");
+    state.rename_project(other, "Storefront").unwrap();
+    assert!(
+        state
+            .rename_project(uuid::Uuid::new_v4(), "Nowhere")
+            .is_err()
+    );
+
+    // Forkyard's own projects keep the names it gave them, and are not in the way.
+    state.projects[1].manager = true;
+    let error = state.rename_project(other, "Mine").unwrap_err();
+    assert_eq!(error.to_string(), "Forkyard names this project itself");
+    state.rename_project(project, "Storefront").unwrap();
+    state.projects[1].manager = false;
+    state.projects[1].miscellaneous = true;
+    assert!(state.rename_project(other, "Mine").is_err());
+    assert_eq!(state.projects[1].name, "Storefront");
+}
+
+#[test]
 fn forkyard_own_projects_cannot_be_deleted() {
     let (mut state, session) = fixture();
     let project = state.session(session).unwrap().project_id;
@@ -327,6 +376,76 @@ fn earlier_saved_names_and_queue_settings_still_load() {
     assert!(resaved["sessions"][0]["imported"].is_object());
     // A queue that names no model leaves its agent's own.
     assert_eq!(forkyard_core::MergeAgentSettings::default().options(), None);
+}
+
+#[test]
+fn a_preset_names_an_agent_with_the_model_and_effort_it_starts() {
+    use forkyard_core::{AgentPreset, MAX_AGENT_PRESETS, ModelOptions};
+    let preset = |name: &str, provider, model: &str, effort: &str| AgentPreset {
+        name: name.into(),
+        provider,
+        model: model.into(),
+        reasoning_effort: effort.into(),
+    };
+    let opus = preset("Opus · medium", Provider::Claude, "opus", "medium");
+    assert_eq!(
+        opus.options(),
+        Some(ModelOptions {
+            model: Some("opus".into()),
+            reasoning_effort: Some("medium".into()),
+        })
+    );
+    // An empty model or effort leaves the agent's own, and is not saved.
+    let quick = preset("Quick", Provider::Codex, "", "low");
+    assert_eq!(quick.options().unwrap().model, None);
+    assert_eq!(
+        serde_json::to_value(&quick).unwrap(),
+        serde_json::json!({"name": "Quick", "provider": "codex", "reasoning_effort": "low"})
+    );
+    let agent: AgentPreset =
+        serde_json::from_value(serde_json::json!({"name": "Pi", "provider": "pi"})).unwrap();
+    assert_eq!(agent, preset("Pi", Provider::Pi, "", ""));
+    assert_eq!(agent.options(), None);
+
+    // Two presets are the same choice whatever they are called.
+    assert!(opus.same_choice(&preset("Another", Provider::Claude, "opus", "medium")));
+    assert!(!opus.same_choice(&preset("Opus · medium", Provider::Claude, "opus", "high")));
+    assert!(!opus.same_choice(&preset("Opus · medium", Provider::Codex, "opus", "medium")));
+
+    // A name is short, trimmed text. The model and effort are checked as
+    // they are for a session.
+    let long = "n".repeat(41);
+    for name in ["", " Padded", "Two\nlines", long.as_str()] {
+        assert!(preset(name, Provider::Claude, "", "").validate().is_err());
+    }
+    preset(&"é".repeat(40), Provider::Claude, "", "")
+        .validate()
+        .unwrap();
+    assert!(
+        preset("Flag", Provider::Claude, "--model", "")
+            .validate()
+            .is_err()
+    );
+    assert!(
+        preset("Level", Provider::Claude, "", "Very High")
+            .validate()
+            .is_err()
+    );
+
+    // A list has no two presets of one name, and an end.
+    AgentPreset::validate_all(&[opus.clone(), quick.clone(), agent]).unwrap();
+    let twice = [
+        opus.clone(),
+        preset("Opus · medium", Provider::Codex, "", ""),
+    ];
+    assert!(AgentPreset::validate_all(&twice).is_err());
+    let many = |count| {
+        (0..count)
+            .map(|index| preset(&format!("Preset {index}"), Provider::Claude, "", ""))
+            .collect::<Vec<_>>()
+    };
+    AgentPreset::validate_all(&many(MAX_AGENT_PRESETS)).unwrap();
+    assert!(AgentPreset::validate_all(&many(MAX_AGENT_PRESETS + 1)).is_err());
 }
 
 /// Completion workflows are gone. What they saved is dropped on load, and a

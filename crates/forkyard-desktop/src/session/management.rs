@@ -140,20 +140,9 @@ impl SessionDialog {
             let mut enter = false;
             if matches!(self.action, SessionAction::Rename(_)) {
                 ui.label("Session name");
-                let input_id = egui::Id::unique("rename_session_input");
-                enter = ui.memory(|m| m.has_focus(input_id))
-                    && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-                let mut output = egui::TextEdit::singleline(&mut self.name)
-                    .id(input_id)
-                    .desired_width(f32::INFINITY)
-                    .show(ui);
-                if self.focus {
-                    output.response.request_focus();
-                    output.state.cursor.set_char_range(Some(egui::text::CCursorRange::select_all_str(&self.name)));
-                    output.state.store(ui.ctx(), output.response.id);
-                    self.focus = false;
-                }
-                if output.response.changed() { self.error = None; }
+                let (field, pressed) = theme::name_field(ui, "rename_session_input", &mut self.name, &mut self.focus);
+                enter = pressed;
+                if field.changed() { self.error = None; }
             } else {
                 ui.add(egui::Label::new(RichText::new(&self.name).strong()).wrap());
                 ui.add_space(4.0);

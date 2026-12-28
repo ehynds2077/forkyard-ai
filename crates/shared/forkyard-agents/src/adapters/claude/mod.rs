@@ -38,6 +38,44 @@ fn add_setting(plan: &mut LaunchPlan, key: &str, value: Value) -> Result<()> {
     Ok(())
 }
 
+// A project status command must never be promoted to a trusted --settings
+// command. Only compose with the user's own status line, and leave disabled,
+// unknown or unreadable configurations entirely under Claude's control.
+fn user_line(path: &Path) -> Option<Option<Value>> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let settings = serde_json::from_slice::<Value>(&bytes).ok()?;
+            Some(settings.as_object()?.get("statusLine").cloned())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(None),
+        _ => None,
+    }
+}
+
+fn status_line(cwd: &Path, home: &Path, helper: &Path) -> Option<Value> {
+    let user = home.join("settings.json");
+    for dir in cwd.ancestors() {
+        for file in ["settings.json", "settings.local.json"] {
+            let path = dir.join(".claude").join(file);
+            if path != user && user_line(&path)?.is_some() {
+                return None;
+            }
+        }
+    }
+    let helper = crate::shell_quote(helper.to_str()?);
+    let Some(mut line) = user_line(&user)? else {
+        return Some(json!({"type":"command", "command": format!("{helper} --claude-usage")}));
+    };
+    let command = line["command"].as_str()?;
+    if line["type"] != "command" || command.trim().is_empty() {
+        return None;
+    }
+    // The pipeline runs in Claude's own shell. Group compound commands so
+    // the whole status line gets the original stdin and controls stdout.
+    line["command"] = format!("{helper} --claude-usage --tee | (\n{command}\n)").into();
+    Some(line)
+}
+
 impl AgentAdapter for ClaudeAdapter {
     fn provider(&self) -> Provider {
         Provider::Claude
@@ -91,6 +129,14 @@ impl AgentAdapter for ClaudeAdapter {
             .to_string()
             .into(),
         ]);
+        if let Some(home) = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".claude")))
+            && let Some(line) = status_line(&context.folders[0], &home, context.helper)
+        {
+            add_setting(plan, "statusLine", line)?;
+        }
         if context.mcp {
             let mcp_configuration = json!({"mcpServers":{"forkyard":{
                 "command":context.helper,"args":["--mcp"],
@@ -363,6 +409,42 @@ fn trust_folder_in(config: &Path, folder: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_personal_status_commands_share_the_report() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join(".claude");
+        let cwd = temp.path().join("work/project");
+        let local = cwd.join(".claude");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&local).unwrap();
+        let line = || status_line(&cwd, &home, Path::new("/Program Files/Forkyard"));
+        assert_eq!(
+            line().unwrap()["command"],
+            "'/Program Files/Forkyard' --claude-usage"
+        );
+        let path = home.join("settings.json");
+        let setting = json!({"statusLine":{"type":"command","command":"read data; echo \"$data\"","padding":2}});
+        std::fs::write(&path, setting.to_string()).unwrap();
+        let wrapped = line().unwrap();
+        assert_eq!(wrapped["padding"], 2);
+        assert_eq!(
+            wrapped["command"],
+            "'/Program Files/Forkyard' --claude-usage --tee | (\nread data; echo \"$data\"\n)"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), setting.to_string());
+        std::fs::write(local.join("settings.local.json"), setting.to_string()).unwrap();
+        assert!(line().is_none());
+        std::fs::write(local.join("settings.local.json"), "{}").unwrap();
+        for text in [
+            "invalid",
+            r#"{"statusLine":null}"#,
+            r#"{"statusLine":{"type":"command","command":""}}"#,
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert!(line().is_none());
+        }
+    }
 
     #[test]
     fn trusting_a_folder_keeps_the_rest_of_the_configuration() {

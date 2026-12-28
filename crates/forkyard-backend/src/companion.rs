@@ -1318,7 +1318,10 @@ mod tests {
             }).unwrap();
         }
         wait_for(&mut controller, |c| {
+            // Delivery can start the final reply after this poll sampled Ready.
+            // Wait for that turn to settle before submitting the replay.
             c.workspace.questions.iter().all(|q| q.delivered)
+                && c.workspace.session(session).unwrap().status == SessionStatus::Idle
                 && c.runtime.chat_state(session).unwrap().phase == ChatPhase::Ready
         });
         let sent = sent_texts(directory.path());

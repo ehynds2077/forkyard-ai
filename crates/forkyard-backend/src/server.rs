@@ -115,12 +115,20 @@ impl Server {
                     TERMINAL_TABS_CAPABILITY,
                     SESSION_WORKTREE_DELETION_CAPABILITY,
                     PROJECT_DELETION_CAPABILITY,
+                    PROJECT_RENAME_CAPABILITY,
+                    PROJECT_ICON_CAPABILITY,
+                    PROJECT_CREATION_CAPABILITY,
                     WORKTREE_LIST_CAPABILITY,
+                    WORKTREE_INSPECT_CAPABILITY,
                     DEFAULT_AGENT_CAPABILITY,
+                    AGENT_PRESETS_CAPABILITY,
                     INSTRUCTIONS_CAPABILITY,
                     SESSION_SEEN_CAPABILITY,
                     TODOS_CAPABILITY,
                     TODO_IMAGES_AND_ORDER_CAPABILITY,
+                    TODO_ASSIGNMENT_CAPABILITY,
+                    TODO_NEW_SESSION_CAPABILITY,
+                    TODO_SECTIONS_CAPABILITY,
                     MERGE_TARGET_CAPABILITY,
                     PROJECT_COMMANDS_CAPABILITY,
                     GIT_OVERVIEW_CAPABILITY,
@@ -407,6 +415,9 @@ impl Server {
             Command::AddProject { path, name } => {
                 return Ok(json!(self.controller.add_project(path, name)?));
             }
+            Command::CreateProject { path, name } => {
+                return Ok(json!(self.controller.create_project(path, name)?));
+            }
             Command::AddFolder { project, path } => self.controller.add_folder(*project, path)?,
             Command::ProjectBranches {
                 project,
@@ -478,9 +489,16 @@ impl Server {
             Command::ProjectActive { project, active } => {
                 self.controller.set_project_active(*project, *active)?;
             }
+            Command::RenameProject { project, name } => {
+                self.controller.rename_project(*project, name)?;
+            }
+            Command::SetProjectIcon { project, icon } => {
+                self.controller.set_project_icon(*project, icon)?;
+            }
             Command::DeleteProject { project, worktrees } => {
                 self.controller.delete_project(*project, worktrees)?
             }
+            Command::Workflow(change) => self.controller.workflow((**change).clone())?,
             Command::CreateSession(request) => {
                 return Ok(json!(self.controller.create_session(request.clone())?));
             }
@@ -562,10 +580,11 @@ impl Server {
                 title,
                 details,
                 images,
+                section,
             } => {
                 return Ok(json!(
                     self.controller
-                        .add_todo(*owner, *kind, title, details, images)?
+                        .add_todo_in(*owner, *section, *kind, title, details, images)?
                 ));
             }
             Command::EditTodo {
@@ -577,6 +596,30 @@ impl Server {
             Command::MoveTodo { todo, before } => self.controller.move_todo(*todo, *before)?,
             Command::CompleteTodo { todo, done } => self.controller.complete_todo(*todo, *done)?,
             Command::DeleteTodo(todo) => self.controller.delete_todo(*todo)?,
+            Command::PlaceTodo {
+                todo,
+                section,
+                before,
+            } => self.controller.place_todo(*todo, *section, *before)?,
+            Command::AddTodoSection { owner, name } => {
+                return Ok(json!(self.controller.add_todo_section(*owner, name)?));
+            }
+            Command::RenameTodoSection { section, name } => {
+                self.controller.rename_todo_section(*section, name)?
+            }
+            Command::MoveTodoSection { section, before } => {
+                self.controller.move_todo_section(*section, *before)?
+            }
+            Command::DeleteTodoSection(section) => self.controller.delete_todo_section(*section)?,
+            Command::AssignTodo {
+                todo,
+                session,
+                text,
+                generation,
+            } => {
+                self.check_generation(*session, *generation)?;
+                self.controller.assign_todo(*todo, *session, text)?;
+            }
             Command::ProjectCommands {
                 project,
                 commands,
@@ -609,8 +652,16 @@ impl Server {
                     .respond(*session, request.clone(), response.clone())?;
             }
             Command::DefaultWorktree(value) => self.controller.set_default_worktree(*value)?,
-            Command::SessionDefaults { provider, worktree } => {
-                self.controller.set_session_defaults(*provider, *worktree)?;
+            Command::SessionDefaults {
+                provider,
+                preset,
+                worktree,
+            } => {
+                self.controller
+                    .set_session_defaults(*provider, preset.as_deref(), *worktree)?;
+            }
+            Command::AgentPresets(presets) => {
+                self.controller.set_agent_presets(presets.clone())?;
             }
             Command::Instructions => return Ok(json!(self.controller.instructions()?)),
             Command::SetInstructions { id, previous, text } => {
@@ -692,6 +743,7 @@ impl Server {
             | Command::PreviewSessionDeletion(_)
             | Command::PreviewProjectDeletion(_)
             | Command::ListWorktrees
+            | Command::InspectWorktrees { .. }
             | Command::Worktrees => {
                 anyhow::bail!("Query must run off the controller thread")
             }
@@ -740,22 +792,28 @@ impl Server {
                     ))?)
                 })))
             }
-            Command::ListWorktrees | Command::Worktrees => {
-                let list_only = matches!(command, Command::ListWorktrees);
+            Command::ListWorktrees | Command::Worktrees | Command::InspectWorktrees { .. } => {
+                let command = command.clone();
                 let workspace = self.controller.workspace.clone();
                 let root = self.controller.data_root.clone();
                 let live = self.controller.live_worktree_sessions();
-                let busy = self.controller.worktree_cleanup.is_some()
-                    || !workspace.pending_worktree_cleanup.is_empty();
+                let removing = self.controller.removing_worktrees();
+                let busy = !removing.is_empty() || !workspace.pending_worktree_cleanup.is_empty();
                 let message = self.controller.worktree_cleanup_notice.clone();
                 Some(Ok(Box::new(move || {
-                    let mut inventory = if list_only {
-                        crate::worktrees::list(&workspace, &root, &live)
-                    } else {
-                        crate::worktrees::scan(&workspace, &root, &live)
+                    let mut inventory = match command {
+                        Command::ListWorktrees => crate::worktrees::list(&workspace, &root, &live),
+                        Command::InspectWorktrees { mut worktrees } => {
+                            // One being removed is reported as that. Its files
+                            // are not read while they go.
+                            worktrees.retain(|w| !removing.contains(&w.path));
+                            crate::worktrees::inspect(&workspace, &root, &live, &worktrees)
+                        }
+                        _ => crate::worktrees::scan(&workspace, &root, &live),
                     };
                     inventory.busy = busy;
                     inventory.message = message;
+                    inventory.removing = Some(removing);
                     Ok(json!(inventory))
                 })))
             }
@@ -934,6 +992,8 @@ impl Server {
             terminals,
             default_worktree: self.controller.default_worktree(),
             default_provider: self.controller.default_provider(),
+            default_preset: self.controller.default_preset().map(str::to_owned),
+            agent_presets: self.controller.agent_presets().to_vec(),
             companion_enabled: self
                 .controller
                 .companion

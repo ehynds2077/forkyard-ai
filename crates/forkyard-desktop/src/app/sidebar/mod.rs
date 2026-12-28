@@ -5,11 +5,15 @@ pub(super) mod preview;
 mod tests;
 mod view;
 
+pub(crate) use view::dashboard_badges;
 pub(super) use view::project_menu;
 
 use super::{ForkyardApp, toast::Notice};
 use crate::{
-    project::deletion::ProjectDeletionDialog,
+    project::{
+        deletion::ProjectDeletionDialog, icon::dialog::ProjectIconDialog,
+        rename::ProjectRenameDialog,
+    },
     session::activity,
     settings::{
         SettingsDialog,
@@ -31,7 +35,7 @@ impl ForkyardApp {
     }
 
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
-        let model = Model::new(
+        let mut model = Model::new(
             &self.controller.workspace,
             &self.layouts,
             self.selected_project,
@@ -39,10 +43,15 @@ impl ForkyardApp {
                 .and_then(|id| self.layouts.active_session(id)),
             |session| activity::for_session(&self.controller, session),
         );
+        model.icons = Some(&self.project_icons);
+        let mut settings = self.view_settings.clone();
+        if let Some(dialog) = &self.settings_dialog {
+            settings.dashboard_badge_size = dialog.dashboard_badge_size();
+        }
         if let Some(event) = view::show(
             ui,
             &model,
-            &self.view_settings,
+            &settings,
             self.project_tree(),
             Some(&self.controller),
             self.preview.is_some(),
@@ -64,6 +73,31 @@ impl ForkyardApp {
                 if let Err(error) = self.controller.set_project_active(id, active) {
                     self.controller.notice = Some(format!("{error:#}"));
                 }
+            }
+            Event::RenameProject(id) => {
+                self.close_dialogs();
+                self.quick_switcher.open = false;
+                self.project_rename = self
+                    .controller
+                    .workspace
+                    .projects
+                    .iter()
+                    .find(|project| project.id == id)
+                    .map(ProjectRenameDialog::new);
+            }
+            Event::ProjectIcon(id) => {
+                self.close_dialogs();
+                self.quick_switcher.open = false;
+                self.project_icon = self
+                    .controller
+                    .workspace
+                    .projects
+                    .iter()
+                    .find(|project| project.id == id)
+                    .map(|project| {
+                        let root = &self.controller.data_root;
+                        ProjectIconDialog::new(project, root, self.hidden.is_none(), ctx)
+                    });
             }
             Event::MergeQueue(id) => self.show_merge_queue(id),
             Event::Worktrees(id) => self.worktree_defaults(id),

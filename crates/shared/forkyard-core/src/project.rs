@@ -1,5 +1,5 @@
 //! Projects, their folders and their saved commands.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,36 @@ pub struct Project {
     /// [`Project::default_command`]: with none chosen it is the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_command: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "ProjectIcon::is_automatic")]
+    pub icon: ProjectIcon,
+}
+
+/// The picture shown beside a project's name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectIcon {
+    /// The app icon found in the project's folders, if there is one.
+    #[default]
+    Automatic,
+    Hidden,
+    /// A file in the project's folders, so that the icon changes when it does.
+    File(PathBuf),
+    /// A PNG the user gave the project. The backend keeps it in its data folder.
+    Image(Uuid),
+}
+
+impl ProjectIcon {
+    /// The folder in a workspace's data folder that holds the projects' images.
+    pub const FOLDER: &str = "project-icons";
+
+    fn is_automatic(&self) -> bool {
+        *self == Self::Automatic
+    }
+
+    /// Where a [`ProjectIcon::Image`] is, given the workspace's data folder.
+    pub fn image_path(id: Uuid, data_root: &Path) -> PathBuf {
+        data_root.join(Self::FOLDER).join(format!("{id}.png"))
+    }
 }
 
 /// A shell command saved on a project, such as the one that starts its dev
@@ -192,8 +222,57 @@ impl Workspace {
             additional_folders: vec![],
             commands: vec![],
             default_command: None,
+            icon: ProjectIcon::Automatic,
         });
         Ok(id)
+    }
+
+    /// Change the name Forkyard shows for a project. Its folders keep theirs.
+    pub fn rename_project(&mut self, id: ProjectId, name: &str) -> Result<()> {
+        let index = self
+            .projects
+            .iter()
+            .position(|project| project.id == id)
+            .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
+        ensure!(
+            self.projects[index].is_user_project(),
+            "Forkyard names this project itself"
+        );
+        self.projects[index].name = self.free_project_name(name, Some(id))?;
+        Ok(())
+    }
+
+    /// Change the picture shown beside a project's name.
+    pub fn set_project_icon(&mut self, id: ProjectId, icon: ProjectIcon) -> Result<()> {
+        if let ProjectIcon::File(path) = &icon {
+            ensure!(path.is_absolute(), "The icon's path must be absolute");
+        }
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|project| project.id == id)
+            .ok_or_else(|| anyhow::anyhow!("Project not found"))?;
+        ensure!(project.is_user_project(), "Icons are for your own projects");
+        project.icon = icon;
+        Ok(())
+    }
+
+    /// The name a project is saved under, if no project but `own` has it.
+    pub fn free_project_name(&self, name: &str, own: Option<ProjectId>) -> Result<String> {
+        let name = name.trim();
+        ensure!(!name.is_empty(), "Give the project a name");
+        ensure!(
+            !name.chars().any(char::is_control),
+            "Use a single line for the project name"
+        );
+        // Commands and links find a project by its name.
+        ensure!(
+            !self.projects.iter().any(|other| Some(other.id) != own
+                && other.is_user_project()
+                && other.name.trim().to_lowercase() == name.to_lowercase()),
+            "Another project is already called {name}"
+        );
+        Ok(name.to_owned())
     }
 
     /// Replace a project's saved commands, in the order given. `default` is
@@ -271,6 +350,9 @@ impl Workspace {
         }
         self.todos
             .retain(|todo| todo.owner != TodoOwner::Project(id));
+        self.todo_sections
+            .retain(|section| section.owner != TodoOwner::Project(id));
+        self.workflows.retain(|w| w.project != id);
         self.projects.retain(|project| project.id != id);
         Ok(())
     }

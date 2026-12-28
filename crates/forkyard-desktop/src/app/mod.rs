@@ -1,8 +1,10 @@
 pub mod dashboard;
 pub mod disk_space;
 mod dock_badge;
-mod folder_picker;
+pub mod extensions;
+pub(crate) mod folder_picker;
 mod git_overview;
+mod history;
 mod links;
 pub mod navigation;
 pub mod open_in;
@@ -14,8 +16,11 @@ mod window_capture;
 
 use crate::{
     project::{
+        add::{AddAction, ProjectAddDialog},
         branch_picker::{ProjectBranchAction, ProjectBranchDialog},
         deletion::ProjectDeletionDialog,
+        icon::{Icons, dialog::ProjectIconDialog},
+        rename::ProjectRenameDialog,
     },
     session::{
         activity,
@@ -53,11 +58,13 @@ pub struct ForkyardApp {
     layout_path: PathBuf,
     _layout_lock: std::fs::File,
     layouts: PaneLayouts,
+    history: history::History,
     registry: ViewRegistry,
     selected_project: Option<ProjectId>,
     preview: Option<crate::preview::PreviewProfile>,
     sidebar_preview: Option<sidebar::preview::Gallery>,
     dashboard: Dashboard,
+    extensions: extensions::Host,
     project_page: crate::project::page::ProjectPage,
     git_overview: git_overview::GitOverview,
     dock_badge: DockBadge,
@@ -74,9 +81,7 @@ pub struct ForkyardApp {
     session_dialog: Option<SessionDialog>,
     import: Option<ImportDialog>,
     focus_dialog: bool,
-    show_project: bool,
-    project_name: String,
-    project_path: String,
+    project_add: ProjectAddDialog,
     show_folders: bool,
     folder_path: String,
     new_session: Option<NewSessionDialog>,
@@ -84,10 +89,15 @@ pub struct ForkyardApp {
     merge_queue: Option<crate::project::merge_queue::MergeQueueDialog>,
     project_branches: Option<ProjectBranchDialog>,
     project_deletion: Option<ProjectDeletionDialog>,
+    project_rename: Option<ProjectRenameDialog>,
+    project_icon: Option<ProjectIconDialog>,
+    project_icons: Icons,
     /// Todos from a link that wait for the user to choose their project.
     /// `close_dialogs` leaves them, so that opening another dialog can't lose them.
     todo_project: Option<ProjectPrompt>,
     last_provider: Provider,
+    /// The preset the last session was started with, if it was one.
+    last_preset: Option<String>,
     last_layout_save: Instant,
     layout_snapshot: String,
     archive_closures: HashSet<SessionId>,
@@ -152,6 +162,11 @@ impl ForkyardApp {
         let mut layouts = PaneLayouts::load(&source)
             .context("Read pane layout. Existing layout was preserved.")?;
         layouts.migrate(workspace);
+        // Sections deleted since the window was last open have nothing to fold.
+        layouts
+            .folded_todo_sections
+            .retain(|id| workspace.todo_sections.iter().any(|s| s.id == *id));
+        crate::todo::set_folded_sections(&cc.egui_ctx, layouts.folded_todo_sections.clone());
         if workspace.projects.is_empty() && layouts.view == WorkspaceView::Project {
             layouts.view = WorkspaceView::Dashboard;
         }
@@ -167,6 +182,7 @@ impl ForkyardApp {
             })
             .or_else(|| workspace.projects.first().map(|p| p.id));
         let layout_snapshot = serde_json::to_string(&layouts)?;
+        let project_icons = Icons::new(controller.data_root.clone(), &cc.egui_ctx);
         let hidden = hidden
             .then(|| crate::preview::hidden::HiddenWindow::claim(&controller.data_root))
             .transpose()?;
@@ -183,10 +199,12 @@ impl ForkyardApp {
             layout_path,
             _layout_lock: layout_lock,
             layouts,
+            history: Default::default(),
             registry: ViewRegistry::new(),
             selected_project,
             preview,
             dashboard: Dashboard::default(),
+            extensions: Default::default(),
             project_page: Default::default(),
             git_overview: Default::default(),
             dock_badge: DockBadge::default(),
@@ -199,9 +217,7 @@ impl ForkyardApp {
             session_dialog: None,
             import: None,
             focus_dialog: false,
-            show_project: false,
-            project_name: String::new(),
-            project_path: String::new(),
+            project_add: Default::default(),
             show_folders: false,
             folder_path: String::new(),
             new_session: None,
@@ -209,8 +225,12 @@ impl ForkyardApp {
             merge_queue: None,
             project_branches: None,
             project_deletion: None,
+            project_rename: None,
+            project_icon: None,
+            project_icons,
             todo_project: None,
             last_provider: Provider::default(),
+            last_preset: None,
             last_layout_save: Instant::now(),
             layout_snapshot,
             archive_closures: HashSet::new(),
@@ -327,6 +347,13 @@ impl ForkyardApp {
     fn open_new_session(&mut self, project: ProjectId, role: SessionRole) {
         self.close_dialogs();
         let rpc = self.controller.rpc();
+        // The preset Settings names. With no preference there, the one last
+        // started in this window, as for the agent.
+        let preset = match self.controller.default_preset() {
+            Some(preset) => Some(preset.name.as_str()),
+            None if self.controller.default_provider().is_none() => self.last_preset.as_deref(),
+            None => None,
+        };
         self.new_session = Some(
             NewSessionDialog::new(
                 project,
@@ -335,7 +362,8 @@ impl ForkyardApp {
                 self.last_provider,
                 self.controller.default_worktree(),
             )
-            .with_models(model_loader(rpc)),
+            .with_models(model_loader(rpc))
+            .with_presets(self.controller.agent_presets(), preset),
         );
     }
 
@@ -446,13 +474,15 @@ impl ForkyardApp {
     fn close_dialogs(&mut self) {
         self.import = None;
         self.session_dialog = None;
-        self.show_project = false;
+        self.project_add.open = false;
         self.show_folders = false;
         self.new_session = None;
         self.settings_dialog = None;
         self.merge_queue = None;
         self.project_branches = None;
         self.project_deletion = None;
+        self.project_rename = None;
+        self.project_icon = None;
         self.dialog_error = None;
         self.focus_dialog = false;
     }
@@ -588,8 +618,19 @@ impl ForkyardApp {
 
     fn add_project_dialog(&mut self) {
         self.close_dialogs();
-        self.show_project = true;
-        self.focus_dialog = true;
+        self.project_add.open(&self.controller.workspace);
+    }
+
+    /// Shows the project the dialog added, or why it could not.
+    fn project_added(&mut self, result: Result<ProjectId>) {
+        match result {
+            Ok(id) => {
+                self.selected_project = Some(id);
+                self.layouts.view = WorkspaceView::Project;
+                self.project_add = Default::default();
+            }
+            Err(error) => self.project_add.error = Some(format!("{error:#}")),
+        }
     }
 
     fn folders_dialog(&mut self) {
@@ -688,6 +729,10 @@ impl ForkyardApp {
             self.controller.default_provider(),
             self.controller.default_worktree(),
             self.view_settings.clone(),
+        )
+        .with_presets(
+            self.controller.agent_presets(),
+            self.controller.default_preset(),
         )
     }
 
@@ -789,10 +834,47 @@ impl ForkyardApp {
         }
     }
 
+    fn navigate(&mut self, direction: history::Direction) {
+        use history::Location;
+        match self.history.step(direction) {
+            Some(Location::Dashboard) => self.layouts.view = WorkspaceView::Dashboard,
+            Some(Location::Git) => self.layouts.view = WorkspaceView::Git,
+            Some(Location::Extension(id, project)) => {
+                self.layouts.view = WorkspaceView::Extension(id);
+                if id == extensions::Builtin::ProjectOverview {
+                    self.selected_project = project;
+                }
+            }
+            Some(Location::Project(id, tab)) => {
+                self.open_project(id);
+                self.project_page.tab = tab;
+            }
+            Some(Location::WorkflowRun(id)) => self.open_workflow_run(id),
+            Some(Location::Session(id)) => self.open_session(id),
+            None => {}
+        }
+    }
+
+    fn open_workflow_run(&mut self, id: uuid::Uuid) {
+        if let Some(w) = self
+            .controller
+            .workspace
+            .workflows
+            .iter()
+            .find(|w| w.runs.iter().any(|r| r.id == id))
+        {
+            self.selected_project = Some(w.project);
+            self.layouts.view = WorkspaceView::WorkflowRun(id);
+        }
+    }
+
     fn handle_action(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::Dashboard => self.layouts.view = WorkspaceView::Dashboard,
             Action::Git => self.layouts.view = WorkspaceView::Git,
+            Action::WorkflowRun(id) => self.open_workflow_run(id),
+            Action::Extension(id) => self.layouts.view = WorkspaceView::Extension(id),
+            Action::MergeQueue(project) => self.show_merge_queue(project),
             Action::Project(id) => self.open_project(id),
             Action::Session(id) => self.open_session(id),
             Action::AgentTerminal(id) => {
@@ -813,7 +895,7 @@ impl ForkyardApp {
     }
 
     fn dialog_open(&self) -> bool {
-        self.show_project
+        self.project_add.open
             || self.session_dialog.is_some()
             || self.import.is_some()
             || self.show_folders
@@ -822,6 +904,8 @@ impl ForkyardApp {
             || self.merge_queue.is_some()
             || self.project_branches.is_some()
             || self.project_deletion.is_some()
+            || self.project_rename.is_some()
+            || self.project_icon.is_some()
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -874,6 +958,11 @@ impl ForkyardApp {
         ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
         ui.spacing_mut().interact_size.y = 30.0;
         ui.spacing_mut().item_spacing.x = 2.0;
+        let open = open_in::OpenButton::new(ui, self.view_settings.open_with());
+        // Leave room for Terminal, the overflow menu and the breadcrumb icon,
+        // even at the minimum window width with the sidebar fully expanded.
+        let available = ui.available_width() - 150.0 - open.width();
+        let run_limit = available - 40.0 - ui.spacing().item_spacing.x;
         // A session's project commands are run from here. The project's own
         // page lists them instead, under Commands.
         let run = project
@@ -881,14 +970,12 @@ impl ForkyardApp {
             .filter(|project| {
                 project.is_user_project() && self.layouts.active_session(project.id).is_some()
             })
-            .map(|project| crate::project::commands::RunButton::new(ui, project));
-        let open = open_in::OpenButton::new(ui, self.view_settings.open_with());
+            .map(|project| crate::project::commands::RunButton::new(ui, project, run_limit));
         ui.horizontal_centered(|ui| {
             let run_width = run
                 .as_ref()
                 .map_or(0.0, |run| run.width() + ui.spacing().item_spacing.x);
-            // The other tools, then the two whose names vary.
-            let title_width = (ui.available_width() - 150.0 - open.width() - run_width).max(40.0);
+            let title_width = (available - run_width).max(40.0);
             let name = project
                 .as_ref()
                 .map(|p| p.name.as_str())
@@ -1179,90 +1266,22 @@ impl ForkyardApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
-        if self.show_project {
-            let response = theme::modal(ctx, "add_project_dialog").show(ctx, |ui| {
-                ui.set_width(460.0);
-                dialog_heading(
-                    ui,
-                    "Add a project",
-                    "Bring a repository or folder into your workspace.",
-                );
-                ui.label("Project name");
-                let name = ui.add(
-                    egui::TextEdit::singleline(&mut self.project_name)
-                        .hint_text("Optional — defaults to the folder name")
-                        .desired_width(f32::INFINITY),
-                );
-                if self.focus_dialog {
-                    name.request_focus();
-                    self.focus_dialog = false;
+        if self.project_add.open {
+            match self.project_add.show(ctx, self.folder_picker.is_open()) {
+                Some(AddAction::Choose(target, initial)) => {
+                    self.folder_picker.open(target, initial, ctx);
                 }
-                ui.add_space(6.0);
-                ui.label("Folder");
-                ui.horizontal(|ui| {
-                    let width = (ui.available_width() - 130.0).max(150.0);
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.project_path)
-                                .hint_text("/path/to/project or ~/project")
-                                .desired_width(width),
-                        )
-                        .changed()
-                    {
-                        self.dialog_error = None;
-                    }
-                    if ui
-                        .add_enabled(
-                            !self.folder_picker.is_open(),
-                            egui::Button::new("Choose folder…"),
-                        )
-                        .clicked()
-                    {
-                        self.folder_picker.open(
-                            folder_picker::Target::Project,
-                            folder_picker::folder_path(&self.project_path).ok(),
-                            ctx,
-                        );
-                    }
-                });
-                ui.label(
-                    RichText::new("You can add more folders to this project later.")
-                        .small()
-                        .color(theme::subtle()),
-                );
-                form_error(ui, &self.dialog_error);
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            !self.project_path.trim().is_empty(),
-                            theme::primary("Add project"),
-                        )
-                        .clicked()
-                    {
-                        let result =
-                            folder_picker::folder_path(&self.project_path).and_then(|path| {
-                                self.controller.add_project(&path, &self.project_name)
-                            });
-                        match result {
-                            Ok(id) => {
-                                self.selected_project = Some(id);
-                                self.layouts.view = WorkspaceView::Project;
-                                self.show_project = false;
-                                self.project_name.clear();
-                                self.project_path.clear();
-                                self.dialog_error = None;
-                            }
-                            Err(error) => self.dialog_error = Some(format!("{error:#}")),
-                        }
-                    }
-                    if ui.button("Cancel").clicked() {
-                        ui.close();
-                    }
-                });
-            });
-            if response.should_close() {
-                self.close_dialogs();
+                Some(AddAction::Add { path, name }) => {
+                    let result = folder_picker::folder_path(&path)
+                        .and_then(|path| self.controller.add_project(&path, &name));
+                    self.project_added(result);
+                }
+                Some(AddAction::Create { path, name }) => {
+                    let result = self.controller.create_project(&path, &name);
+                    self.project_added(result);
+                }
+                Some(AddAction::Close) => self.close_dialogs(),
+                None => {}
             }
         }
         if self.show_folders {
@@ -1372,6 +1391,8 @@ impl ForkyardApp {
             }
         }
         if let Some(dialog) = &mut self.new_session {
+            // A preset saved or removed in another window shows here too.
+            dialog.set_presets(self.controller.agent_presets());
             match dialog.show(ctx, &self.controller.workspace) {
                 Some(FormAction::Start) => {
                     let result = dialog
@@ -1389,14 +1410,26 @@ impl ForkyardApp {
                                 isolated: dialog.role == SessionRole::Worker && dialog.isolated,
                                 base_branch: dialog.base_branch(),
                                 parent: None,
+                                todo: dialog
+                                    .todo_to_give(&self.controller.workspace)
+                                    .map(|todo| todo.id),
                             })
                         });
                     match result {
                         Ok(_) => {
                             self.last_provider = dialog.provider;
+                            self.last_preset = dialog.preset().map(|preset| preset.name.clone());
                             self.close_dialogs();
                         }
                         Err(error) => dialog.error = Some(format!("{error:#}")),
+                    }
+                }
+                Some(FormAction::SavePresets(presets)) => {
+                    let saved = self.controller.set_agent_presets(presets);
+                    // What was saved, or what still is when it was not.
+                    dialog.set_presets(self.controller.agent_presets());
+                    if let Err(error) = saved {
+                        dialog.error = Some(format!("{error:#}"));
                     }
                 }
                 Some(FormAction::Cancel) => self.close_dialogs(),
@@ -1424,6 +1457,30 @@ impl ForkyardApp {
             match dialog.show(ctx) {
                 (Some(worktrees), _) => self.delete_project(project, worktrees),
                 (None, true) => self.close_dialogs(),
+                (None, false) => {}
+            }
+        }
+        if let Some(dialog) = &mut self.project_rename {
+            match dialog.show(ctx) {
+                (_, true) => self.close_dialogs(),
+                (Some(name), false) => {
+                    match self.controller.rename_project(dialog.project, &name) {
+                        Ok(()) => self.close_dialogs(),
+                        Err(error) => dialog.error = Some(format!("{error:#}")),
+                    }
+                }
+                (None, false) => {}
+            }
+        }
+        if let Some(dialog) = &mut self.project_icon {
+            match dialog.show(ctx) {
+                (_, true) => self.close_dialogs(),
+                (Some(icon), false) => {
+                    match self.controller.set_project_icon(dialog.project, icon) {
+                        Ok(()) => self.close_dialogs(),
+                        Err(error) => dialog.error = Some(format!("{error:#}")),
+                    }
+                }
                 (None, false) => {}
             }
         }
@@ -1546,6 +1603,7 @@ impl eframe::App for ForkyardApp {
                 }
             }
         }
+        self.project_icons.poll(ctx, &self.controller.workspace);
         self.disk_space.poll();
         self.app_update.poll();
         if let Some(outcome) = self.session_host.poll(&self.controller) {
@@ -1600,9 +1658,10 @@ impl eframe::App for ForkyardApp {
         }
         if let Some((target, Some(path))) = self.folder_picker.poll() {
             match target {
-                folder_picker::Target::Project if self.show_project => {
-                    self.project_path = path.display().to_string();
-                    self.dialog_error = None;
+                target @ (folder_picker::Target::Project | folder_picker::Target::Location)
+                    if self.project_add.open =>
+                {
+                    self.project_add.chosen(target, path);
                 }
                 folder_picker::Target::Folder(id)
                     if self.show_folders && self.selected_project == Some(id) =>
@@ -1622,6 +1681,7 @@ impl eframe::App for ForkyardApp {
             self.open_new_session(start.project, SessionRole::Worker);
             if let Some(dialog) = &mut self.new_session {
                 dialog.prompt = start.prompt;
+                dialog.for_todo = start.todo;
             }
         }
         for id in std::mem::take(&mut self.controller.opened) {
@@ -1632,6 +1692,11 @@ impl eframe::App for ForkyardApp {
                 // delivered the new session. Open it after that snapshot arrives.
                 self.controller.opened.push(id);
             }
+        }
+        // The lists fold their sections themselves; the layout remembers which.
+        let folded = crate::todo::folded_sections(ctx);
+        if folded != self.layouts.folded_todo_sections {
+            self.layouts.folded_todo_sections = folded;
         }
         if self.last_layout_save.elapsed() > Duration::from_secs(1)
             && let Err(error) = self.save_layout()
@@ -1711,23 +1776,39 @@ impl eframe::App for ForkyardApp {
         if !connected {
             ui.disable();
         }
-        if self.layouts.view == WorkspaceView::Project {
-            let bar = egui::Panel::top("project_toolbar")
-                .exact_size(64.0)
+        let location =
+            history::Location::current(&self.layouts, self.selected_project, self.project_page.tab);
+        let mut navigation = self.history.visit(location, &self.controller.workspace);
+        if !matches!(
+            self.layouts.view,
+            WorkspaceView::Extension(_) | WorkspaceView::WorkflowRun(_)
+        ) {
+            let bar = egui::Panel::top("workspace_toolbar")
+                .exact_size(history::HEIGHT)
                 .show_separator_line(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(theme::canvas())
-                        .inner_margin(egui::Margin::symmetric(32, 0)),
-                )
-                .show(ui, |ui| self.toolbar(ui))
+                .frame(egui::Frame::new().fill(theme::canvas()))
+                .show(ui, |ui| match self.layouts.view {
+                    WorkspaceView::Project => navigation.header(ui, 32.0, |ui| self.toolbar(ui)),
+                    WorkspaceView::Dashboard => {
+                        if dashboard::header(ui, &mut navigation).clicked() {
+                            self.new_agent();
+                        }
+                    }
+                    WorkspaceView::Git => navigation.header(ui, 32.0, |ui| {
+                        self.git_overview
+                            .header(ui, &mut self.layouts.git_project_filter);
+                    }),
+                    WorkspaceView::Extension(_) | WorkspaceView::WorkflowRun(_) => unreachable!(),
+                })
                 .response
                 .rect;
-            ui.painter().hline(
-                bar.x_range(),
-                bar.bottom() - 0.5,
-                egui::Stroke::new(1.0, theme::fine()),
-            );
+            if self.layouts.view != WorkspaceView::Dashboard {
+                ui.painter().hline(
+                    bar.x_range(),
+                    bar.bottom() - 0.5,
+                    egui::Stroke::new(1.0, theme::fine()),
+                );
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::canvas()).inner_margin(
@@ -1747,6 +1828,27 @@ impl eframe::App for ForkyardApp {
                         &mut self.layouts.git_project_filter,
                     ) {
                         self.open_session(session);
+                    }
+                    return;
+                }
+                if let WorkspaceView::WorkflowRun(id) = self.layouts.view {
+                    if let Some(action) =
+                        self.extensions
+                            .show_run(ui, id, &mut self.controller, &mut navigation)
+                    {
+                        self.handle_action(action, ui.ctx());
+                    }
+                    return;
+                }
+                if let WorkspaceView::Extension(id) = self.layouts.view {
+                    if let Some(action) = self.extensions.show(
+                        ui,
+                        id,
+                        &mut self.controller,
+                        &mut self.selected_project,
+                        &mut navigation,
+                    ) {
+                        self.handle_action(action, ui.ctx());
                     }
                     return;
                 }
@@ -1802,6 +1904,10 @@ impl eframe::App for ForkyardApp {
                     self.welcome(ui);
                 }
             });
+        if let Some(direction) = navigation.clicked {
+            self.navigate(direction);
+            ui.ctx().request_repaint();
+        }
         for action in session_actions {
             self.session_action(action);
         }
@@ -1886,7 +1992,7 @@ impl eframe::App for ForkyardApp {
     }
 }
 
-fn dialog_heading(ui: &mut egui::Ui, title: &str, description: &str) {
+pub(crate) fn dialog_heading(ui: &mut egui::Ui, title: &str, description: &str) {
     ui.horizontal(|ui| {
         ui.heading(title);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1903,7 +2009,7 @@ fn dialog_heading(ui: &mut egui::Ui, title: &str, description: &str) {
     ui.add_space(12.0);
 }
 
-fn form_error(ui: &mut egui::Ui, error: &Option<String>) {
+pub(crate) fn form_error(ui: &mut egui::Ui, error: &Option<String>) {
     if let Some(error) = error {
         ui.add_space(6.0);
         ui.add(egui::Label::new(RichText::new(error).color(theme::wait())).wrap());

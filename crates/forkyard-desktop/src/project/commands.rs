@@ -719,19 +719,20 @@ const MAX_LABEL: f32 = 170.0;
 const GUTTER: f32 = 14.0;
 
 impl RunButton {
-    pub fn new(ui: &egui::Ui, project: &Project) -> Self {
+    pub fn new(ui: &egui::Ui, project: &Project, max_width: f32) -> Self {
         let name = project
             .default_command()
             .map_or("Run", |command| command.name.as_str());
+        let split = !project.commands.is_empty();
         Self {
             label: theme::one_line(
                 ui,
                 name,
                 egui::TextStyle::Button.resolve(ui.style()),
                 theme::title(),
-                MAX_LABEL,
+                (max_width - theme::split_button_width(0.0, split)).min(MAX_LABEL),
             ),
-            split: !project.commands.is_empty(),
+            split,
         }
     }
 
@@ -1110,7 +1111,7 @@ mod tests {
         let mut output = ctx.run_ui(input(events), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let button = RunButton::new(ui, project);
+                    let button = RunButton::new(ui, project, f32::INFINITY);
                     assert!(button.width() <= MAX_LABEL + 80.0);
                     action = button.show(ui, project, running, enabled);
                 });

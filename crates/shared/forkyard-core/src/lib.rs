@@ -7,6 +7,7 @@ mod project_colors;
 mod session;
 mod store;
 mod todo;
+pub mod workflow;
 mod workspace;
 
 pub use integration::*;

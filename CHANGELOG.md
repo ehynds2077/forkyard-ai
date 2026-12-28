@@ -1,5 +1,78 @@
 # Changelog
 
+## Unreleased
+
+## 0.3.0
+
+- Open **Workflow editor** from the sidebar’s **⋯** menu to connect agents,
+  checks, conditions and approvals on a canvas. Rehearse a template, then
+  save a project workflow and supervise live runs through the merge queue.
+- Workflows can now clarify tasks without opening sessions, pass typed
+  results to agents, share file access on a branch, and compare competing
+  implementations before choosing one to land. Try **Shared workspace** or
+  **Compare two builds** in the workflow editor.
+- Workflow agents now share an expandable sidebar row. Open a run to follow
+  parallel steps and handoffs. Quiet, finished teams fold into **Past runs**.
+- Use **Back** and **Forward** in the top bar to return to the projects,
+  sessions, and other views you've opened in this window.
+- The factory floor on **Dashboard** shows your agents at work. Each working
+  session has a desk. Agents waiting for you gather by the railing. Once you
+  read a finished turn, the agent settles into an armchair and its yellow dot
+  turns blue. Click any character to open its conversation.
+- **Dashboard** in the sidebar shows a mark only when there is something to
+  say: a yellow badge counts the sessions waiting for you, and a turning green
+  ring the ones working. Point at it to see which sessions are waiting, and
+  change the size of both in Settings › View.
+- Projects show their app icon beside their name in the sidebar. Forkyard finds
+  it in the project's folders. To use another one, right-click the project and
+  choose **Change icon…**: pick from the icons in the project, choose an image
+  or SVG of your own, or show no icon.
+- The Todos tab has a quieter look. Section headings are filled bands that
+  stand apart from the todos under them. The line that adds an item starts with
+  a yellow **+** and opens into a field with its buttons when you click it. A
+  todo's grip and its **⋯** show while you point at it; a right-click opens the
+  same menu. Tabs show their count after the name, as in **Todos 3**.
+- A project's **Merge queue** tab shows the current merge, what's next,
+  blocked submissions and recent results. The tab counts all open submissions.
+  A purple Git icon animates beside the project in the sidebar during a merge.
+- Divide a list of todos into sections. **Add section** under a project's or
+  a session's list adds a heading such as **Infrastructure** or **Urgent**. Drag
+  todos and notes under it, fold it with a click, drag the heading to move the
+  whole section, and rename or delete it from its menu. Deleting a section
+  keeps its items. Agents are told which section each item is under.
+- Create a project without leaving Forkyard: **+** in the sidebar now has a
+  **New project** tab beside **Existing folder**. Type a name, and Forkyard
+  makes a folder with a new Git repository next to your other projects, or
+  wherever you choose.
+- Drag a todo from a project's list onto one of the project's sessions in the
+  sidebar to give it to that session. The todo moves to the session's list, and
+  its agent is asked to look at it.
+- Drop the todo on the project itself to start a new session for it. The
+  new-session form opens with the todo as the task, so you still choose the
+  agent, and the todo moves to the new session's list when it starts. **Start a
+  session…** in a todo's menu now moves the todo in the same way.
+- Rename a project: right-click it in the sidebar, or use the `…` menu on its
+  page, and choose **Rename…**. Only the name Forkyard shows changes. The
+  project's folder keeps its own.
+- New session keeps presets. Save an agent with its model and effort under a
+  name, then start a session with all three in one click, or choose Custom to
+  pick them yourself. Settings › General can make a preset the default.
+- Settings › Worktrees is quicker to use. Each worktree is checked as the list
+  loads, so you can remove one as soon as its own check is done. Removing one
+  no longer checks all the others again, and you can remove several in a row.
+- Settings › Worktrees asks before removing a worktree in a dialog. It lists the
+  ignored files that would be deleted along with the checkout.
+- The sidebar's project list has a filter button beside **+**. It chooses
+  between active, inactive and all projects, and shows archived sessions.
+  Before, you had to click the list's title.
+- Open **Project overview** from the sidebar’s **⋯** menu to see recent
+  session activity, filter by status and follow subsessions in a tree.
+- **Performance** charts CPU and memory, with a process tree, recent tool
+  calls and a storage breakdown. **Token usage** shows each conversation’s
+  context, remaining account limits and estimates based on recent usage.
+  Select an input graph to inspect individual readings. New and resumed
+  Claude sessions now collect usage alongside personal status commands.
+
 ## 0.2.0
 
 Agency is now **Forkyard**.

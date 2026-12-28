@@ -153,6 +153,7 @@ pub fn run(job: &mut IntegrationJob, scratch: &Path, save: &mut Save) -> Result<
             _ => " and verified deployment".into(),
         }
     ));
+    work(job).state_since = now();
     step(job, IntegrationStatus::Landed, "Landed", save)
 }
 

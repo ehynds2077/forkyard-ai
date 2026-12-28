@@ -9,7 +9,9 @@ use crate::{IntegrationStatus, ProjectFolder, ProjectId, TodoOwner, Workspace};
 
 pub type SessionId = Uuid;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     #[default]
@@ -258,6 +260,17 @@ pub struct ModelOptions {
 }
 
 impl ModelOptions {
+    /// From names kept as text, where an empty one leaves the CLI's default.
+    /// `None` when both do.
+    pub fn named(model: &str, reasoning_effort: &str) -> Option<Self> {
+        let chosen = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+        let options = Self {
+            model: chosen(model),
+            reasoning_effort: chosen(reasoning_effort),
+        };
+        (options != Self::default()).then_some(options)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if let Some(model) = &self.model {
             ensure!(
@@ -278,6 +291,67 @@ impl ModelOptions {
                         || c == '_'
                         || c == '-'),
                 "Unknown effort level"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// As many presets as are kept. The New session dialog lists them all.
+pub const MAX_AGENT_PRESETS: usize = 24;
+
+/// An agent, model and effort saved under a name, to start a session with in
+/// one choice. The model and effort are as the agent's CLI names them; an
+/// empty one leaves the CLI's default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentPreset {
+    pub name: String,
+    pub provider: Provider,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reasoning_effort: String,
+}
+
+impl AgentPreset {
+    /// What the agent is started with, or `None` to leave its defaults.
+    pub fn options(&self) -> Option<ModelOptions> {
+        ModelOptions::named(&self.model, &self.reasoning_effort)
+    }
+
+    /// Whether this starts the same agent the same way as `other`, whatever
+    /// either is called.
+    pub fn same_choice(&self, other: &Self) -> bool {
+        (self.provider, &self.model, &self.reasoning_effort)
+            == (other.provider, &other.model, &other.reasoning_effort)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.name.is_empty()
+                && self.name == self.name.trim()
+                && self.name.chars().count() <= 40
+                && !self.name.chars().any(char::is_control),
+            "Name the preset in 40 characters or fewer"
+        );
+        self.options().map_or(Ok(()), |options| options.validate())
+    }
+
+    /// Checks a whole list, as it is saved: each preset, and that no two
+    /// share a name.
+    pub fn validate_all(presets: &[Self]) -> Result<()> {
+        ensure!(
+            presets.len() <= MAX_AGENT_PRESETS,
+            "Forkyard keeps up to {MAX_AGENT_PRESETS} presets"
+        );
+        for (index, preset) in presets.iter().enumerate() {
+            preset.validate()?;
+            ensure!(
+                !presets[..index]
+                    .iter()
+                    .any(|other| other.name == preset.name),
+                "Two presets are named “{}”",
+                preset.name
             );
         }
         Ok(())
@@ -523,6 +597,8 @@ impl Workspace {
         self.release_todos(id);
         self.todos
             .retain(|todo| todo.owner != TodoOwner::Session(id));
+        self.todo_sections
+            .retain(|section| section.owner != TodoOwner::Session(id));
         self.sessions.retain(|session| session.id != id);
         for session in &mut self.sessions {
             if session.parent_session_id == Some(id) {

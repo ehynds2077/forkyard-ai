@@ -1,12 +1,13 @@
-//! The dashboard: the factory floor, and every session listed by whether it
-//! waits for the user, is working, or neither.
+//! The factory floor and the sessions grouped by what their agents are doing.
+mod floor;
+
+use super::history;
 use crate::{
     app::navigation::Action,
     session::activity::{self, Activity, Group, dashboard_eligible},
     shared::{
         art::{self, Agent, Icon},
         controller::Controller,
-        factory,
         theme::{self, Weight},
     },
 };
@@ -20,29 +21,30 @@ use std::{
 
 /// The room on either side of the page.
 const PAD: f32 = 40.0;
-/// The floor was drawn 960 wide. Much wider and its pixels turn to blocks.
+/// Keep the session columns close enough to read across.
 const WIDEST: f32 = 1200.0;
-const HEADER: f32 = 88.0;
 const HEADING: f32 = 36.0;
 const ROW: f32 = 38.0;
 /// How long a session's last message time is trusted before it is read again.
 const HEARD_FOR: Duration = Duration::from_secs(5);
 
-/// The three lists, in the order they are shown.
+/// The lists, in the order they are shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Waiting,
     Working,
+    Lounging,
     Other,
 }
 
 impl Section {
-    const ALL: [Self; 3] = [Self::Waiting, Self::Working, Self::Other];
+    const ALL: [Self; 4] = [Self::Waiting, Self::Working, Self::Lounging, Self::Other];
 
     fn title(self) -> &'static str {
         match self {
             Self::Waiting => "Waiting for you",
             Self::Working => "Working",
+            Self::Lounging => "Lounging",
             Self::Other => "Other sessions",
         }
     }
@@ -53,6 +55,8 @@ impl Section {
             Self::Waiting
         } else if activity.working {
             Self::Working
+        } else if activity.lounging() {
+            Self::Lounging
         } else {
             Self::Other
         }
@@ -74,6 +78,15 @@ struct Entry {
 impl Entry {
     fn section(&self) -> Section {
         Section::of(&self.activity)
+    }
+
+    fn open_label(&self) -> String {
+        let status = if self.activity.lounging() {
+            self.activity.status_label()
+        } else {
+            self.summary.as_str().into()
+        };
+        format!("{}, {}, {status}. Open session", self.title, self.project)
     }
 }
 
@@ -138,7 +151,7 @@ fn entries(controller: &mut Controller) -> Vec<Entry> {
 }
 
 /// How long ago, as a few words.
-fn ago(since: Duration) -> String {
+pub(crate) fn ago(since: Duration) -> String {
     let minutes = since.as_secs() / 60;
     let (count, unit) = match minutes {
         0 => return "just now".into(),
@@ -227,7 +240,6 @@ impl Dashboard {
         // The times are told in minutes.
         ui.ctx().request_repaint_after(Duration::from_secs(30));
         match page(ui, &entries, &times)? {
-            Asked::New => Some(Action::NewAgent),
             Asked::Import => Some(Action::ImportSession),
             Asked::Open(session) => Some(Action::AgentTerminal(session)),
             Asked::Pause(session, paused) => {
@@ -280,12 +292,12 @@ pub(crate) fn sample(
             (entry.id, ago(Duration::from_secs(minutes * 60)))
         })
         .collect();
+    header(ui, &mut history::Controls::default());
     page(ui, &entries, &times);
 }
 
 /// What the user asked for on the page.
 enum Asked {
-    New,
     Import,
     Open(SessionId),
     /// Set this session aside, or bring it back.
@@ -306,10 +318,10 @@ fn page(ui: &mut Ui, entries: &[Entry], times: &HashMap<SessionId, String>) -> O
             ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                if header(ui, width).clicked() {
-                    asked = Some(Asked::New);
+                ui.add_space(24.0);
+                if let Some(id) = floor::show(ui, width, entries) {
+                    asked = Some(Asked::Open(id));
                 }
-                factory::banner(ui, width);
                 ui.add_space(18.0);
                 if entries.is_empty() {
                     ui.add_space(14.0);
@@ -376,18 +388,25 @@ fn page(ui: &mut Ui, entries: &[Entry], times: &HashMap<SessionId, String>) -> O
 }
 
 /// The page's name, and the button that starts a session. Returns the button.
-fn header(ui: &mut Ui, width: f32) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, HEADER), Sense::hover());
+pub(super) fn header(ui: &mut Ui, navigation: &mut history::Controls) -> egui::Response {
+    let right = (ui.available_width() - PAD - WIDEST).max(PAD);
+    navigation.header(ui, right, title_and_button)
+}
+
+fn title_and_button(ui: &mut Ui) -> egui::Response {
+    let rect = ui.max_rect();
+    let compact = rect.width() < 320.0;
     let mut title = egui::text::LayoutJob::single_section(
         "Dashboard".into(),
         egui::TextFormat {
-            font_id: theme::font(30.0, Weight::Semibold),
+            font_id: theme::font(if compact { 22.0 } else { 30.0 }, Weight::Semibold),
             color: theme::title(),
             extra_letter_spacing: -1.15,
             ..Default::default()
         },
     );
-    title.wrap.max_width = f32::INFINITY;
+    title.wrap.max_width = (rect.width() - if compact { 46.0 } else { 152.0 }).max(0.0);
+    title.wrap.max_rows = 1;
     let title = ui.painter().layout_job(title);
     ui.painter().galley(
         pos2(rect.left(), rect.center().y - title.size().y / 2.0),
@@ -400,7 +419,14 @@ fn header(ui: &mut Ui, width: f32) -> egui::Response {
         theme::font(13.0, Weight::Semibold),
         theme::ink(),
     );
-    let size = vec2(14.0 + 18.0 + 6.0 + label.size().x + 14.0, 38.0);
+    let size = vec2(
+        if compact {
+            38.0
+        } else {
+            14.0 + 18.0 + 6.0 + label.size().x + 14.0
+        },
+        38.0,
+    );
     let button = Rect::from_min_size(
         pos2(rect.right() - size.x, rect.center().y - size.y / 2.0),
         size,
@@ -427,10 +453,19 @@ fn header(ui: &mut Ui, width: f32) -> egui::Response {
     }
     Icon::ADD.paint(
         ui,
-        pos2(button.left() + 14.0 + 9.0, button.center().y),
+        if compact {
+            button.center()
+        } else {
+            pos2(button.left() + 14.0 + 9.0, button.center().y)
+        },
         18.0,
         theme::ink(),
     );
+    if compact {
+        return response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("New session");
+    }
     ui.painter().galley(
         pos2(
             button.left() + 14.0 + 18.0 + 6.0,
@@ -457,6 +492,7 @@ fn heading(ui: &mut Ui, width: f32, section: Section, count: usize) {
     match section {
         Section::Waiting => art::waiting(ui, slot),
         Section::Working => art::working(ui, slot, 17.0),
+        Section::Lounging => art::lounging(ui, slot),
         Section::Other => {
             ui.painter().circle_filled(slot, 3.0, theme::dim());
         }
@@ -497,20 +533,14 @@ fn row(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            ui.is_enabled(),
-            format!(
-                "{}, {}, {}. Open session",
-                entry.title, entry.project, entry.summary
-            ),
-        )
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), entry.open_label())
     });
     if !ui.is_rect_visible(rect) {
         return response;
     }
     let body = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 1.0));
-    if response.hovered() || response.has_focus() {
+    let highlighted = response.hovered() || response.has_focus();
+    if highlighted {
         ui.painter().rect_filled(body, 6, theme::raised());
     }
     if response.has_focus() {
@@ -542,6 +572,21 @@ fn row(
     let mut x = rect.left() + Columns::INSET;
     let tile = Rect::from_min_size(pos2(x, middle - 15.0), vec2(32.0, 30.0));
     Agent::of(entry.id).tile(ui, tile, 6.0, 1.0);
+    let section = entry.section();
+    if matches!(section, Section::Waiting | Section::Lounging) {
+        let dot = tile.right_bottom() - vec2(1.0, 2.0);
+        let background = if highlighted {
+            theme::raised()
+        } else {
+            theme::canvas()
+        };
+        painter.circle_filled(dot, 5.0, background);
+        if section == Section::Lounging {
+            art::lounging(ui, dot);
+        } else {
+            art::waiting(ui, dot);
+        }
+    }
     text(
         x + 44.0,
         columns.session - 44.0 - 12.0,
@@ -551,7 +596,6 @@ fn row(
     );
     x += columns.session;
 
-    let section = entry.section();
     let tone = if section == Section::Waiting || entry.activity.group == Group::Attention {
         theme::body()
     } else if entry.activity.group == Group::Paused {
@@ -662,6 +706,132 @@ mod tests {
         }
     }
 
+    /// Count actual sprites, including in the compact view without labels.
+    fn draw_floor(
+        ctx: &egui::Context,
+        width: f32,
+        entries: &[Entry],
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> (Vec<Rect>, Option<SessionId>) {
+        let costumes = Agent::ALL.map(|agent| agent.texture(ctx).id());
+        let mut opened = None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(width + 32.0, 300.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| opened = floor::show(ui, width, entries),
+        );
+        output.textures_delta.clear();
+        let figures = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                if let egui::Shape::Mesh(mesh) = &shape.shape
+                    && costumes.contains(&mesh.texture_id)
+                {
+                    let bounds = mesh.calc_bounds();
+                    assert!(shape.clip_rect.expand(0.5).contains_rect(bounds));
+                    Some(bounds)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        (figures, opened)
+    }
+
+    #[test]
+    fn the_floor_fits_every_worker_once_at_every_width() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut workspace = Workspace::default();
+        workspace
+            .add_project("Studio", "/tmp/studio".into(), "")
+            .unwrap();
+        let mut entries: Vec<_> = (0..100)
+            .map(|i| {
+                let mut worker = entry(&workspace.projects[0], Group::Working);
+                worker.id = SessionId::from_u128(i);
+                worker
+            })
+            .collect();
+        let check = |entries: &[Entry]| {
+            for width in [240.0, 420.0, 880.0, 1200.0] {
+                for count in [0, 1, 5, 10, 17, 100] {
+                    let (figures, _) = draw_floor(&ctx, width, &entries[..count], 1.0, vec![]);
+                    assert_eq!(figures.len(), count, "width {width}");
+                    for (i, figure) in figures.iter().enumerate() {
+                        assert!(
+                            figures[i + 1..]
+                                .iter()
+                                .all(|other| !figure.intersects(*other))
+                        );
+                    }
+                }
+            }
+        };
+        check(&entries);
+        for (index, entry) in entries.iter_mut().enumerate() {
+            if index % 3 != 0 {
+                entry.activity.working = false;
+                entry.activity.group = Group::Ready;
+                entry.activity.seen = index % 3 == 2;
+            }
+        }
+        check(&entries);
+    }
+
+    #[test]
+    fn the_floor_tracks_activity_and_opens_the_right_session() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut workspace = Workspace::default();
+        workspace
+            .add_project("Studio", "/tmp/studio".into(), "")
+            .unwrap();
+        let mut entries = [
+            Group::Ready,
+            Group::Paused,
+            Group::Attention,
+            Group::Ready,
+            Group::Offline,
+        ]
+        .map(|group| entry(&workspace.projects[0], group));
+        entries[0].activity.seen = true;
+        entries[2].activity.working = true; // An asynchronous question.
+        let draw = |entries: &[Entry], time, events| draw_floor(&ctx, 880.0, entries, time, events);
+        let (figures, _) = draw(&entries, 0.0, vec![]);
+        assert_eq!(figures.len(), 4);
+        // The agent with the question is still at a desk. The seen session
+        // sits in a chair after the waiting agents. Only the paused one is absent.
+        assert!(figures[0].bottom() < figures[1].bottom());
+        assert!(figures[3].bottom() < figures[1].bottom());
+        for (figure, index) in figures.iter().zip([2, 3, 4, 0]) {
+            let (_, opened) = draw(&entries, 0.1, click(figure.center()));
+            assert_eq!(opened, Some(entries[index].id));
+        }
+        entries[2].activity.working = false;
+        entries[3].activity.seen = true;
+        let (stopped, _) = draw(&entries, 0.2, vec![]);
+        assert_eq!(stopped.len(), 4);
+        assert!(stopped[0].bottom() > figures[0].bottom());
+        assert!(stopped[3].bottom() < figures[1].bottom());
+        assert_eq!(stopped, draw(&entries, 6.2, vec![]).0);
+        assert_eq!(
+            draw(&entries, 6.2, click(stopped[3].center())).1,
+            Some(entries[3].id)
+        );
+        ctx.global_style_mut(|style| style.animation_time = 0.0);
+        assert_eq!(draw(&entries, 6.3, vec![]).0, draw(&entries, 8.5, vec![]).0);
+    }
+
     #[test]
     fn sessions_are_listed_by_who_has_to_act_next() {
         let mut activity = Activity {
@@ -678,7 +848,7 @@ mod tests {
         // A session the user has looked at since it stopped waits for nobody.
         activity.group = Group::Ready;
         activity.seen = true;
-        assert_eq!(Section::of(&activity), Section::Other);
+        assert_eq!(Section::of(&activity), Section::Lounging);
         activity.seen = false;
         activity.group = Group::Paused;
         assert_eq!(Section::of(&activity), Section::Other);
@@ -753,8 +923,14 @@ mod tests {
             .add_project("A project with a very long name", "/tmp/studio".into(), "")
             .unwrap();
         for width in [420.0, 600.0, 760.0, 960.0, 1200.0] {
-            for group in [Group::Attention, Group::Paused, Group::Working] {
-                let entry = entry(&workspace.projects[0], group);
+            for group in [
+                Group::Attention,
+                Group::Ready,
+                Group::Paused,
+                Group::Working,
+            ] {
+                let mut entry = entry(&workspace.projects[0], group);
+                entry.activity.seen = group == Group::Ready;
                 let ctx = egui::Context::default();
                 theme::install(&ctx);
                 let draw = |events| {
@@ -776,6 +952,13 @@ mod tests {
                         },
                     );
                     output.textures_delta.clear();
+                    let has_dot = |color| {
+                        output.shapes.iter().any(|shape| {
+                            matches!(&shape.shape, egui::Shape::Circle(dot) if dot.fill == color)
+                        })
+                    };
+                    assert_eq!(has_dot(theme::wait()), group == Group::Attention);
+                    assert_eq!(has_dot(theme::lounge()), group == Group::Ready);
                     (text_rects(&output), response.unwrap())
                 };
                 for _ in 0..3 {
@@ -812,14 +995,14 @@ mod tests {
                     egui::RawInput {
                         screen_rect: Some(egui::Rect::from_min_size(
                             egui::Pos2::ZERO,
-                            egui::vec2(width + 32.0, 300.0),
+                            egui::vec2(width + 2.0 * PAD, 300.0),
                         )),
                         events,
                         ..Default::default()
                     },
                     |ui| {
                         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                        button = Some(header(ui, width));
+                        button = Some(header(ui, &mut history::Controls::default()));
                         for section in Section::ALL {
                             heading(ui, width, section, 128);
                         }
@@ -834,9 +1017,9 @@ mod tests {
             let (labels, button) = draw(vec![]);
             for expected in [
                 "Dashboard",
-                "New session",
                 "Waiting for you",
                 "Working",
+                "Lounging",
                 "Other sessions",
             ] {
                 assert!(
@@ -853,6 +1036,11 @@ mod tests {
                 );
             }
             assert_eq!(button.rect.height(), 38.0);
+            assert_eq!(button.rect.center().y, history::HEIGHT / 2.0);
+            assert_eq!(
+                labels.iter().any(|(label, _)| label == "New session"),
+                width > 240.0
+            );
             let (_, button) = draw(click(button.rect.center()));
             assert!(button.clicked());
         }

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use forkyard_agents::LaunchPlan;
-use forkyard_core::Provider;
+use forkyard_core::{AgentPreset, Provider};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -14,6 +14,14 @@ pub struct Settings {
     pub default_worktree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_provider: Option<Provider>,
+    /// Agents saved with a model and effort, in the order the New session
+    /// dialog offers them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_presets: Vec<AgentPreset>,
+    /// The preset new sessions start with, by name. `default_provider` is its
+    /// agent, and is what is left when the preset is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_preset: Option<String>,
     /// MCP servers that are on only in the listed projects, by agent and then
     /// by the name the agent knows the server by. A project is named by its
     /// primary source folder; a server with none listed is off in all of them.
@@ -37,6 +45,8 @@ impl Default for Settings {
         Self {
             default_worktree: true,
             default_provider: None,
+            agent_presets: vec![],
+            default_preset: None,
             scoped_mcp_servers: BTreeMap::new(),
             edited_instruction_defaults: BTreeMap::new(),
             extra: BTreeMap::new(),
@@ -126,6 +136,7 @@ mod tests {
         let settings = Settings::load(directory.path()).unwrap();
         assert!(settings.default_worktree);
         assert_eq!(settings.default_provider, None);
+        assert!(settings.agent_presets.is_empty() && settings.default_preset.is_none());
         assert!(settings.scoped_mcp_servers.is_empty());
         for contents in [
             json!({}),
@@ -157,6 +168,40 @@ mod tests {
         );
         assert_eq!(saved.extra["future_setting"]["value"], 42);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn presets_are_saved_in_their_order_and_left_out_when_there_are_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = Settings::load(directory.path()).unwrap();
+        settings.save(directory.path()).unwrap();
+        let read = || -> serde_json::Value {
+            let text = std::fs::read(directory.path().join("settings.json")).unwrap();
+            serde_json::from_slice(&text).unwrap()
+        };
+        assert!(read().get("agent_presets").is_none() && read().get("default_preset").is_none());
+        let preset = |name: &str, provider, model: &str| AgentPreset {
+            name: name.into(),
+            provider,
+            model: model.into(),
+            reasoning_effort: "high".into(),
+        };
+        settings.agent_presets = vec![
+            preset("Second thoughts", Provider::Codex, ""),
+            preset("First", Provider::Claude, "opus"),
+        ];
+        settings.default_preset = Some("First".into());
+        settings.save(directory.path()).unwrap();
+        assert_eq!(
+            read()["agent_presets"],
+            json!([
+                {"name": "Second thoughts", "provider": "codex", "reasoning_effort": "high"},
+                {"name": "First", "provider": "claude", "model": "opus", "reasoning_effort": "high"},
+            ])
+        );
+        let saved = Settings::load(directory.path()).unwrap();
+        assert_eq!(saved.agent_presets, settings.agent_presets);
+        assert_eq!(saved.default_preset.as_deref(), Some("First"));
     }
 
     #[test]

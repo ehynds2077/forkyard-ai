@@ -72,3 +72,13 @@ cargo test --locked -p forkyard-agents pi_extension -- --ignored
 ```
 
 The app icon is drawn by a script; see [assets](../assets/README.md).
+
+## Landing page
+
+Run `sh scripts/build-site.sh` from the repository root, then
+`python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site`.
+Visit [the local preview](http://127.0.0.1:8000/) and rebuild after edits.
+
+The static site uses the version in `Cargo.toml` for both installer links and
+the screenshots in [images](images) for the tour. Publish only `target/site`
+after the corresponding GitHub release has both downloads.

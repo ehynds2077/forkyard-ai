@@ -96,13 +96,48 @@ impl GitOverview {
         }
     }
 
+    pub(super) fn header(&mut self, ui: &mut egui::Ui, filter: &mut ProjectFilter) {
+        self.poll();
+        let busy = self.pending.is_some();
+        theme::compact_style(ui);
+        ui.horizontal_centered(|ui| {
+            ui.heading("Git");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        !busy,
+                        egui::Button::new(if busy { "Refreshing…" } else { "Refresh" }),
+                    )
+                    .on_hover_text("Reread local branches, untracked files, and cached remote refs")
+                    .clicked()
+                {
+                    self.checked = None;
+                }
+                theme::combo_box("git_project_filter")
+                    .selected_text(format!("{} projects", filter.label()))
+                    .show_ui(ui, |ui| {
+                        for choice in [
+                            ProjectFilter::Active,
+                            ProjectFilter::Inactive,
+                            ProjectFilter::All,
+                        ] {
+                            ui.selectable_value(
+                                filter,
+                                choice,
+                                format!("{} projects", choice.label()),
+                            );
+                        }
+                    });
+            });
+        });
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         controller: &Controller,
         filter: &mut ProjectFilter,
     ) -> Option<SessionId> {
-        self.poll();
         let busy = self.pending.is_some();
         let mut refresh = false;
         let mut fetch = None;
@@ -111,35 +146,6 @@ impl GitOverview {
             .inner_margin(egui::Margin::symmetric(10, 5))
             .show(ui, |ui| {
                 theme::compact_style(ui);
-                ui.horizontal(|ui| {
-                    ui.heading("Git");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        refresh = ui
-                            .add_enabled(
-                                !busy,
-                                egui::Button::new(if busy { "Refreshing…" } else { "Refresh" }),
-                            )
-                            .on_hover_text(
-                                "Reread local branches, untracked files, and cached remote refs",
-                            )
-                            .clicked();
-                        theme::combo_box("git_project_filter")
-                            .selected_text(format!("{} projects", filter.label()))
-                            .show_ui(ui, |ui| {
-                                for choice in [
-                                    ProjectFilter::Active,
-                                    ProjectFilter::Inactive,
-                                    ProjectFilter::All,
-                                ] {
-                                    ui.selectable_value(
-                                        filter,
-                                        choice,
-                                        format!("{} projects", choice.label()),
-                                    );
-                                }
-                            });
-                    });
-                });
                 let projects = controller
                     .workspace
                     .projects
@@ -152,7 +158,6 @@ impl GitOverview {
                     self.error = None;
                     refresh = true;
                 }
-                ui.separator();
                 if let Some(error) = &self.error {
                     ui.colored_label(theme::wait(), format!("Refresh failed · {error}"));
                 }

@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use changes::Changes;
-use forkyard_core::{ProjectId, Provider, SessionId, Workspace};
+use forkyard_core::{AgentPreset, ProjectId, Provider, SessionId, Workspace};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
@@ -97,6 +97,8 @@ pub struct Client {
     stop: Arc<AtomicBool>,
     default_worktree: bool,
     default_provider: Option<Provider>,
+    default_preset: Option<String>,
+    agent_presets: Vec<AgentPreset>,
     revision: u64,
     instance: Uuid,
     last_notice: Option<String>,
@@ -134,6 +136,8 @@ impl Client {
             stop: stop.clone(),
             default_worktree: true,
             default_provider: None,
+            default_preset: None,
+            agent_presets: vec![],
             revision: 0,
             instance: snapshot.instance,
             last_notice: None,
@@ -278,6 +282,8 @@ impl Client {
         }
         self.default_worktree = snapshot.default_worktree;
         self.default_provider = snapshot.default_provider;
+        self.default_preset = snapshot.default_preset;
+        self.agent_presets = snapshot.agent_presets;
         self.companion_enabled = snapshot.companion_enabled;
         self.screenshots = snapshot.screenshots;
         self.pairing = serde_json::from_value(snapshot.pairing).unwrap_or(PairingStatus::Closed);
@@ -357,6 +363,13 @@ impl Client {
             name: name.into(),
         })
     }
+    /// Make the folder `path` with a new Git repository, and add it as a project.
+    pub fn create_project(&mut self, path: &Path, name: &str) -> Result<ProjectId> {
+        self.command(Command::CreateProject {
+            path: path.into(),
+            name: name.into(),
+        })
+    }
     pub fn ensure_manager_project(&mut self) -> Result<ProjectId> {
         self.command(Command::EnsureManagerProject)
     }
@@ -380,6 +393,19 @@ impl Client {
     }
     pub fn set_project_active(&mut self, project: ProjectId, active: bool) -> Result<()> {
         self.command(Command::ProjectActive { project, active })
+    }
+    pub fn rename_project(&mut self, project: ProjectId, name: &str) -> Result<()> {
+        self.command(Command::RenameProject {
+            project,
+            name: name.into(),
+        })
+    }
+    pub fn set_project_icon(
+        &mut self,
+        project: ProjectId,
+        icon: crate::backend::NewProjectIcon,
+    ) -> Result<()> {
+        self.command(Command::SetProjectIcon { project, icon })
     }
     pub fn delete_project(&mut self, project: ProjectId, worktrees: Vec<PathBuf>) -> Result<()> {
         self.command(Command::DeleteProject { project, worktrees })
@@ -497,7 +523,61 @@ impl Client {
             title: title.into(),
             details: details.into(),
             images,
+            section: None,
         })
+    }
+    /// Add a todo under a section of a list, after what is filed there.
+    pub fn add_todo_to_section(
+        &mut self,
+        owner: forkyard_core::TodoOwner,
+        section: Uuid,
+        title: &str,
+    ) -> Result<Uuid> {
+        self.command(Command::AddTodo {
+            owner,
+            kind: forkyard_core::TodoKind::Todo,
+            title: title.into(),
+            details: String::new(),
+            images: vec![],
+            section: Some(section),
+        })
+    }
+    /// File a todo or a note under a section of its list, or under none, in
+    /// front of another item filed there or after them all.
+    pub fn place_todo(
+        &mut self,
+        todo: Uuid,
+        section: Option<Uuid>,
+        before: Option<Uuid>,
+    ) -> Result<()> {
+        self.command(Command::PlaceTodo {
+            todo,
+            section,
+            before,
+        })
+    }
+    pub fn add_todo_section(
+        &mut self,
+        owner: forkyard_core::TodoOwner,
+        name: &str,
+    ) -> Result<Uuid> {
+        self.command(Command::AddTodoSection {
+            owner,
+            name: name.into(),
+        })
+    }
+    pub fn rename_todo_section(&mut self, section: Uuid, name: &str) -> Result<()> {
+        self.command(Command::RenameTodoSection {
+            section,
+            name: name.into(),
+        })
+    }
+    pub fn move_todo_section(&mut self, section: Uuid, before: Option<Uuid>) -> Result<()> {
+        self.command(Command::MoveTodoSection { section, before })
+    }
+    /// Take a section off its list. What was filed under it stays on the list.
+    pub fn delete_todo_section(&mut self, section: Uuid) -> Result<()> {
+        self.command(Command::DeleteTodoSection(section))
     }
     pub fn edit_todo(
         &mut self,
@@ -522,6 +602,16 @@ impl Client {
     pub fn delete_todo(&mut self, todo: Uuid) -> Result<()> {
         self.command(Command::DeleteTodo(todo))
     }
+    /// Move a todo from its project's list to a session's, and send the
+    /// session's agent `text` about it.
+    pub fn assign_todo(&mut self, todo: Uuid, session: SessionId, text: &str) -> Result<()> {
+        self.command(Command::AssignTodo {
+            todo,
+            session,
+            text: text.into(),
+            generation: self.runtime.chat_generation(session),
+        })
+    }
     pub fn set_project_commands(
         &mut self,
         project: ProjectId,
@@ -535,6 +625,9 @@ impl Client {
         })
     }
     /// Run a project command in a terminal tab of the session, and return the tab.
+    pub fn workflow(&mut self, change: forkyard_core::workflow::Change) -> Result<()> {
+        self.command(Command::Workflow(Box::new(change)))
+    }
     pub fn run_command(&mut self, session: SessionId, command: Uuid) -> Result<Uuid> {
         self.command(Command::RunCommand { session, command })
     }
@@ -547,12 +640,31 @@ impl Client {
     pub fn set_default_worktree(&mut self, value: bool) -> Result<()> {
         self.command(Command::DefaultWorktree(value))
     }
+    /// Agents saved with a model and effort, in the order they are offered.
+    pub fn agent_presets(&self) -> &[AgentPreset] {
+        &self.agent_presets
+    }
+    /// The saved preset new sessions start with, in place of a bare agent.
+    pub fn default_preset(&self) -> Option<&AgentPreset> {
+        let name = self.default_preset.as_ref()?;
+        self.agent_presets.iter().find(|p| p.name == *name)
+    }
+    pub fn set_agent_presets(&mut self, presets: Vec<AgentPreset>) -> Result<()> {
+        self.command(Command::AgentPresets(presets))
+    }
+    /// Prefer an agent, or a saved preset by name: its agent is then the
+    /// preferred one.
     pub fn set_session_defaults(
         &mut self,
         provider: Option<Provider>,
+        preset: Option<&str>,
         worktree: Option<bool>,
     ) -> Result<()> {
-        self.command(Command::SessionDefaults { provider, worktree })
+        self.command(Command::SessionDefaults {
+            provider,
+            preset: preset.map(str::to_owned),
+            worktree,
+        })
     }
     pub fn set_instructions(
         &mut self,

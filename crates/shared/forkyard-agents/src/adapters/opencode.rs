@@ -133,6 +133,16 @@ export const Forkyard = async () => {
     if (!directory) return;
     if (event.type === 'message.updated') roles.set(event.properties.info.id, event.properties.info.role);
     const part = event.properties?.part;
+    const pathUsage = process.env.FORKYARD_USAGE_PATH;
+    if (pathUsage && part?.type === 'step-finish' && part.tokens) {
+      try {
+        const t = part.tokens;
+        const last_request = t.total ?? (t.input + t.output + (t.reasoning ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0));
+        const tmp = pathUsage + '.' + randomUUID();
+        writeFileSync(tmp, JSON.stringify({context:{last_request}}), {mode:0o600});
+        renameSync(tmp, pathUsage);
+      } catch { /* Best effort. */ }
+    }
     const record = {...event, forkyard_role: part ? roles.get(part.messageID) : undefined};
     mkdirSync(directory, {recursive:true});
     const path = directory + '/' + String(Date.now()).padStart(20,'0') + '-' + randomUUID() + '.json';

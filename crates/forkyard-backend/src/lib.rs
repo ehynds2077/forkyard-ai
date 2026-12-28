@@ -22,4 +22,5 @@ mod terminal_tabs;
 #[cfg(test)]
 mod test_support;
 mod todo_images;
+mod workflow;
 pub mod worktrees;

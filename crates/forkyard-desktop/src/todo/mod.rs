@@ -1,7 +1,9 @@
 //! The user's todos and notes for one project or one session. Agents read
 //! these lists and claim todos; everything here is the user's own editing.
-mod images;
+mod assign;
+pub mod images;
 mod reorder;
+mod sections;
 
 use crate::{
     app::panes::{SessionPane, SessionView},
@@ -12,15 +14,21 @@ use crate::{
         theme,
     },
 };
+pub use assign::{project_row, session_row};
 use eframe::egui::{self, RichText};
 use forkyard_core::{
     MAX_TODO_DETAILS, MAX_TODO_TITLE, ProjectId, SessionId, SessionStatus, Todo, TodoKind,
-    TodoOwner, Workspace,
+    TodoOwner, TodoSection, Workspace,
 };
 use forkyard_protocol::agent::ChatPhase;
 use forkyard_protocol::backend::{NewTodoImage, TodoImageChanges};
 use images::{Images, NewImage, Place};
-use reorder::{paint_drag_preview, paint_grip, quick_drag_origin, reorder_target};
+use reorder::{
+    drag_position, held_over, insertion, paint_drag_preview, paint_grip, paint_insertion,
+    paint_target, quick_drag_origin, scroll_near_edge,
+};
+use sections::{Adding, DraggedSection, Naming, Typed};
+pub use sections::{folded as folded_sections, set_folded as set_folded_sections};
 use std::{collections::HashMap, path::Path};
 use uuid::Uuid;
 
@@ -48,14 +56,6 @@ pub fn open_count(workspace: &Workspace, owner: TodoOwner) -> usize {
     workspace.todos(owner).filter(|todo| todo.is_open()).count()
 }
 
-/// The tab's name, with how many todos are left when there are any.
-pub fn tab_label(workspace: &Workspace, owner: TodoOwner) -> String {
-    match open_count(workspace, owner) {
-        0 => "Todos".into(),
-        open => format!("Todos ({open})"),
-    }
-}
-
 /// A session the user asked to start from a todo. The app opens its form for
 /// a new session with this filled in, so the agent and the worktree can still
 /// be chosen.
@@ -65,6 +65,9 @@ pub struct StartSession {
     /// The todo's title, its description, then where its images are: the
     /// session's first prompt.
     pub prompt: String,
+    /// The todo, when the session can have it: an open todo on the project's
+    /// list moves to the list of the session started for it.
+    pub todo: Option<Uuid>,
 }
 
 impl StartSession {
@@ -73,7 +76,11 @@ impl StartSession {
         let project = project_of(workspace, todo.owner)?;
         let mut prompt = todo.title.clone();
         push_body(&mut prompt, todo, data_root);
-        Some(Self { project, prompt })
+        Some(Self {
+            project,
+            prompt,
+            todo: for_new_session(todo, project).then_some(todo.id),
+        })
     }
 
     fn id() -> egui::Id {
@@ -91,11 +98,41 @@ impl StartSession {
     }
 }
 
+/// Whether a session started in a project now would be given this todo: one
+/// that is still to do, on the project's own list.
+pub fn for_new_session(todo: &Todo, project: ProjectId) -> bool {
+    todo.is_open() && todo.owner == TodoOwner::Project(project)
+}
+
 /// The project a list belongs to: its own, or its session's.
 fn project_of(workspace: &Workspace, owner: TodoOwner) -> Option<ProjectId> {
     match owner {
         TodoOwner::Project(project) => Some(project),
         TodoOwner::Session(session) => Some(workspace.session(session).ok()?.project_id),
+    }
+}
+
+/// The project the todo being dragged can be dropped on, as can its sessions,
+/// for whatever lists them to bring them into view.
+pub fn dragged_to_sessions_of(ctx: &egui::Context) -> Option<ProjectId> {
+    egui::DragAndDrop::payload::<DraggedTodo>(ctx)?.project
+}
+
+/// What a list does with the pointer, for the tests of what lists sessions.
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+
+    /// Holds an item as its list does while it is dragged.
+    pub fn hold(ctx: &egui::Context, todo: &Todo) {
+        egui::DragAndDrop::set_payload(ctx, DraggedTodo::of(todo));
+    }
+
+    pub use super::assign::Place;
+
+    /// What the row stands for that a todo let go of at a position is dropped on.
+    pub fn dropped_on(ctx: &egui::Context, pos: egui::Pos2) -> Option<Place> {
+        assign::row_at(ctx, pos).map(|row| row.place)
     }
 }
 
@@ -220,9 +257,24 @@ impl Lists {
                 }
             }
             Action::Move(id, before) => controller.move_todo(*id, *before),
+            Action::Place(id, section, before) => controller.place_todo(*id, *section, *before),
+            Action::AddTo(section, title) => controller
+                .add_todo_to_section(owner, *section, title)
+                .map(drop),
+            Action::AddSection(name) => controller.add_todo_section(owner, name).map(drop),
+            Action::RenameSection(id, name) => controller.rename_todo_section(*id, name),
+            Action::MoveSection(id, before) => controller.move_todo_section(*id, *before),
+            Action::DeleteSection(id) => controller.delete_todo_section(*id),
             Action::Complete(id, done) => controller.complete_todo(*id, *done),
             Action::Delete(id) => controller.delete_todo(*id),
             Action::Send(session, text) => controller.send_message(*session, text),
+            Action::Assign(id, session) => {
+                let todo = controller.workspace.todos.iter().find(|t| t.id == *id);
+                match todo.map(|todo| message_for(todo, "", &controller.data_root)) {
+                    Some(text) => controller.assign_todo(*id, *session, &text),
+                    None => Ok(()),
+                }
+            }
             Action::Start(_) | Action::Pick(..) => Ok(()),
         };
         match (result, action) {
@@ -233,6 +285,30 @@ impl Lists {
             }
             (Ok(()), Action::Edit(..)) => list.editing = None,
             (Ok(()), Action::Send(..)) => list.sending = None,
+            // The line stays for the next todo of the section.
+            (Ok(()), Action::AddTo(..)) => {
+                if let Some(adding) = &mut list.adding {
+                    adding.title.clear();
+                    adding.focus = true;
+                }
+            }
+            (Ok(()), Action::AddSection(_) | Action::RenameSection(..)) => list.naming = None,
+            // The name stays in its field, to change and enter again.
+            (Err(error), Action::AddSection(_) | Action::RenameSection(..)) => {
+                if let Some(naming) = &mut list.naming {
+                    naming.focus = true;
+                }
+                controller.notice = Some(format!("{error:#}"));
+            }
+            // The todo has left this list, so say where it went.
+            (Ok(()), Action::Assign(_, session)) => {
+                if let Ok(session) = controller.workspace.session(session) {
+                    controller.notice = Some(format!(
+                        "Sent to {}. The todo is on its list now.",
+                        session.title
+                    ));
+                }
+            }
             (Ok(()), _) => {}
             // The box stays open, with the reason under the message that was not sent.
             (Err(error), Action::Send(..)) => {
@@ -253,8 +329,20 @@ enum Action {
     Edit(Uuid, String, String, TodoImageChanges),
     /// Attach images to an item without opening it.
     Attach(Uuid, Vec<NewTodoImage>),
-    /// Put an item in front of another, or last.
+    /// Put an item in front of another, or last, without changing its section.
     Move(Uuid, Option<Uuid>),
+    /// File an item under a section, or under none, in front of another item
+    /// filed there or after them all.
+    Place(Uuid, Option<Uuid>, Option<Uuid>),
+    /// Add a todo with this title under a section.
+    AddTo(Uuid, String),
+    /// Add a section with this name after those the list has.
+    AddSection(String),
+    RenameSection(Uuid, String),
+    /// Put a section in front of another, or last.
+    MoveSection(Uuid, Option<Uuid>),
+    /// Take a section off the list. What is filed under it stays.
+    DeleteSection(Uuid),
     Complete(Uuid, bool),
     Delete(Uuid),
     /// Start a session with this todo as its task.
@@ -263,6 +351,8 @@ enum Action {
     Pick(Uuid, SessionId),
     /// Send this text to a session.
     Send(SessionId, String),
+    /// Move this todo to a session's list, and ask its agent to look at it.
+    Assign(Uuid, SessionId),
 }
 
 /// The part of an item its editor starts in: the one that was clicked.
@@ -317,8 +407,26 @@ fn files(images: &[NewImage]) -> Vec<NewTodoImage> {
     images.iter().map(|image| image.file.clone()).collect()
 }
 
-/// The item being dragged to another place in its list.
-struct DraggedTodo(Uuid);
+/// The item being dragged: to another place in its list, or to a session.
+struct DraggedTodo {
+    id: Uuid,
+    /// The project whose sessions can be given it. They take what their agents
+    /// could claim: a todo on the project's list.
+    project: Option<ProjectId>,
+}
+
+impl DraggedTodo {
+    fn of(todo: &Todo) -> Self {
+        let project = match todo.owner {
+            TodoOwner::Project(project) if todo.kind == TodoKind::Todo => Some(project),
+            _ => None,
+        };
+        Self {
+            id: todo.id,
+            project,
+        }
+    }
+}
 
 /// A todo on its way to a session, while the user can write a message to go with it.
 struct Sending {
@@ -337,6 +445,8 @@ struct Offers<'a> {
     start: bool,
     /// The sessions a todo can be sent to.
     targets: &'a [Target],
+    /// The sections of the list, which an item can be filed under.
+    sections: &'a [&'a TodoSection],
 }
 
 #[derive(Default)]
@@ -358,18 +468,40 @@ struct TodoList {
     /// The item to open once the one being edited has been saved.
     opening: Option<(Uuid, Field)>,
     sending: Option<Sending>,
+    /// The section whose name is being typed.
+    naming: Option<Naming>,
+    /// The section a todo is being typed under.
+    adding: Option<Adding>,
+    /// What was asked for in a frame that had something else to do first.
+    later: Option<Action>,
+    /// The finished todos are showing. They start folded away.
+    show_done: bool,
 }
 
 /// As wide as the list gets. A wider pane has it in the middle.
 const MAX_WIDTH: f32 = 900.0;
+/// How far a row's background runs into the page's margin on each side, so
+/// that the marks and the words of the list line up with the tabs over it.
+const BLEED: f32 = 20.0;
+/// The room at the start of a row before its mark, which holds its grip.
+const LEAD: f32 = 20.0;
+/// The room at the end of a row after its ⋯, whose dots end short of the
+/// edge the list's words run to.
+const TRAIL: f32 = 16.0;
 /// The height of the line to type a new item into, and of its buttons.
 const ROW: f32 = 26.0;
 /// How close to the top or bottom of the list a dragged item scrolls it.
 const EDGE: f32 = 36.0;
-/// The space at the start of a row for the grip that shows it can be dragged.
-const GRIP: f32 = 14.0;
+/// The width of the grip that shows a row can be dragged, just before its mark.
+const GRIP: f32 = 16.0;
 /// The space a todo's circle or a note's page takes at the start of its row.
-const MARK: egui::Vec2 = egui::vec2(20.0, 22.0);
+const MARK: egui::Vec2 = egui::vec2(16.0, 22.0);
+/// The room between a mark and the words beside it.
+const GAP: f32 = 10.0;
+/// The width of the ⋯ at the end of a row.
+const MORE: f32 = 24.0;
+/// How round the corners of a row's background are.
+const ROUND: u8 = 8;
 /// The size of a description under its title, and of the line a new one is typed into.
 const DETAILS_SIZE: f32 = 12.0;
 const DESCRIPTION_HINT: &str = "Description (optional) · Shift + Enter for a new line";
@@ -381,6 +513,95 @@ const NEW_LINE: egui::KeyboardShortcut =
 /// this module is written for 1.0 and multiplied by this.
 fn zoom(ctx: &egui::Context) -> f32 {
     crate::settings::view::todos_scale(ctx)
+}
+
+/// The room around what is in a row: its background starts ahead of the mark
+/// and ends past the ⋯. `pad` is the room above and below.
+fn row_margin(z: f32, pad: i8) -> egui::Margin {
+    egui::Margin {
+        left: (LEAD * z).round() as i8,
+        right: (TRAIL * z).round() as i8,
+        top: pad,
+        bottom: pad,
+    }
+}
+
+/// The room around the line a new item is typed into, whose buttons sit
+/// close to its end.
+fn field_margin(z: f32) -> egui::Margin {
+    egui::Margin {
+        left: (LEAD * z).round() as i8,
+        right: 6,
+        top: 5,
+        bottom: 5,
+    }
+}
+
+/// From a row's mark to the end of its ⋯ column: where the words of the
+/// list are, without the room its background takes on each side.
+fn words(row: egui::Rect, z: f32) -> egui::Rect {
+    row.shrink2(egui::vec2(LEAD * z, 0.0))
+}
+
+/// Lays out something under a row's words, not under its mark.
+fn under_words<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let mut rect = ui.available_rect_before_wrap();
+    rect.min.x += (MARK.x + GAP) * zoom(ui.ctx());
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), contents)
+        .inner
+}
+
+/// Something a held item can be dropped on: where it is, and what draws
+/// behind it.
+#[derive(Clone, Copy)]
+struct Landing {
+    rect: egui::Rect,
+    background: egui::layers::ShapeIdx,
+}
+
+/// The yellow square with a plus that starts the line a new item is typed
+/// into. It takes the room of a mark, and hangs over it a little on each side.
+fn add_mark(ui: &mut egui::Ui) -> egui::Response {
+    let z = zoom(ui.ctx());
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(MARK.x, ROW) * z, egui::Sense::click());
+    let square = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(20.0 * z));
+    ui.painter().rect_filled(square, 6.0 * z, theme::yellow());
+    let stroke = egui::Stroke::new(1.6 * z, theme::ink());
+    for arm in [egui::vec2(4.5, 0.0), egui::vec2(0.0, 4.5)] {
+        let arm = arm * z;
+        ui.painter()
+            .line_segment([square.center() - arm, square.center() + arm], stroke);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// What draws behind a line while it is typed into: a field, outlined in the
+/// accent colour.
+fn field_shape(rect: egui::Rect) -> egui::epaint::RectShape {
+    egui::epaint::RectShape::new(
+        rect,
+        ROUND,
+        theme::inset(),
+        egui::Stroke::new(1.0, theme::accent()),
+        egui::StrokeKind::Inside,
+    )
+}
+
+/// "Add todo": the one coloured button of the page, once there is something
+/// to add.
+fn add_todo_button(ui: &mut egui::Ui, ready: bool) -> egui::Response {
+    if !ready {
+        return ui.add_enabled(false, egui::Button::new("Add todo"));
+    }
+    let label = RichText::new("Add todo")
+        .font(theme::font(13.0 * zoom(ui.ctx()), theme::Weight::Semibold))
+        .color(theme::ink());
+    ui.add(
+        egui::Button::new(label)
+            .fill(theme::yellow())
+            .stroke(egui::Stroke::NONE),
+    )
 }
 
 /// Whether the key for a new line was pressed in a field of one line, taking the press.
@@ -400,6 +621,23 @@ impl TodoList {
     ) -> Option<Action> {
         let mut action = None;
         let todos = workspace.todos(owner).collect::<Vec<_>>();
+        let sections = workspace.todo_sections(owner).collect::<Vec<_>>();
+        // Another window can take a section away while this one types in it.
+        let listed = |id: Uuid| sections.iter().any(|section| section.id == id);
+        if self
+            .naming
+            .as_ref()
+            .is_some_and(|naming| naming.section.is_some_and(|id| !listed(id)))
+        {
+            self.naming = None;
+        }
+        if self
+            .adding
+            .as_ref()
+            .is_some_and(|adding| !listed(adding.section))
+        {
+            self.adding = None;
+        }
         self.take_images(ui.ctx(), &todos);
         // Another window, or an agent claiming it, can take the edited item away.
         if let Some(editing) = &self.editing
@@ -422,22 +660,50 @@ impl TodoList {
                 .iter()
                 .any(|p| p.id == project && p.is_user_project())
         });
-        let offers = Offers { start, targets };
+        let offers = Offers {
+            start,
+            targets,
+            sections: &sections,
+        };
+        // The backgrounds of the rows run into the page's margin on each side,
+        // as far as the pane this is in has room for them.
+        let page = ui.available_rect_before_wrap();
+        let pane = ui.clip_rect();
+        let outer = egui::Rect::from_x_y_ranges(
+            (page.left() - BLEED).max(pane.left()).min(page.left())
+                ..=(page.right() + BLEED).min(pane.right()).max(page.right()),
+            page.y_range(),
+        );
+        let margin = (page.left() - outer.left(), outer.right() - page.right());
+        let mut area = ui.new_child(egui::UiBuilder::new().id_salt("todos").max_rect(outer));
         egui::ScrollArea::vertical()
             .id_salt("todos")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .show(&mut area, |ui| {
                 let z = zoom(ui.ctx());
                 crate::settings::view::scale_style(ui, z);
                 // A column of a readable width, in the middle of a wide pane.
                 let pane = ui.available_rect_before_wrap();
-                let width = pane.width().min(MAX_WIDTH * z);
-                let left = pane.left() + ((pane.width() - width) / 2.0).round();
-                let column = egui::Rect::from_x_y_ranges(left..=left + width, pane.y_range());
-                ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
+                let room = pane.width() - margin.0 - margin.1;
+                let width = room.min(MAX_WIDTH * z);
+                let left = pane.left() + margin.0 + ((room - width) / 2.0).round();
+                // Each row starts ahead of the column, where its grip is.
+                let rows = egui::Rect::from_x_y_ranges(
+                    (left - LEAD * z).max(pane.left())
+                        ..=(left + width + LEAD * z).min(pane.right()),
+                    pane.y_range(),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rows), |ui| {
                     self.items(ui, &todos, owner, offers, &mut action, &mut open);
                 });
             });
+        ui.allocate_rect(page, egui::Sense::hover());
+        if action.is_none()
+            && let Some(later) = self.later.take()
+        {
+            action = Some(later);
+            ui.ctx().request_repaint();
+        }
         if action.is_none() && !self.attaching.is_empty() {
             let (todo, images) = self.attaching.remove(0);
             action = Some(Action::Attach(todo, files(&images)));
@@ -493,7 +759,18 @@ impl TodoList {
         }
     }
 
-    /// The line to add an item, then the items: open ones first, finished ones folded away.
+    /// Asks for something to be done, now or once what was asked for first in
+    /// this frame has been done.
+    fn ask(&mut self, action: &mut Option<Action>, wanted: Action) {
+        if action.is_none() {
+            *action = Some(wanted);
+        } else {
+            self.later = Some(wanted);
+        }
+    }
+
+    /// The line to add an item, then the items: those in no section, each
+    /// section under its heading, and the finished ones folded away.
     fn items(
         &mut self,
         ui: &mut egui::Ui,
@@ -506,50 +783,189 @@ impl TodoList {
         let z = zoom(ui.ctx());
         ui.spacing_mut().item_spacing.y = 2.0 * z;
         let composer = self.composer(ui, owner, action);
-        ui.add_space(10.0 * z);
-        if todos.is_empty() {
+        if todos.is_empty() && offers.sections.is_empty() {
             self.drop_files(ui, composer, &[]);
-            ui.add_space(6.0 * z);
-            ui.label(RichText::new("Nothing here yet").strong());
-            ui.add(
-                egui::Label::new(
-                    RichText::new(match owner {
-                        TodoOwner::Project(_) => {
-                            "Todos and notes for this project. An agent working in the project can read them and claim a todo for its session."
-                        }
-                        TodoOwner::Session(_) => {
-                            "Todos and notes for this session. Its agent can read them, and can claim todos from the project's list."
-                        }
-                    })
-                    .color(theme::subtle()),
-                )
-                .wrap(),
-            );
+            ui.add_space(14.0 * z);
+            // Its words start where the marks of a list would be.
+            let column = words(ui.available_rect_before_wrap(), z);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
+                ui.label(RichText::new("Nothing here yet").strong());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(match owner {
+                            TodoOwner::Project(_) => {
+                                "Todos and notes for this project. An agent working in the project can read them and claim a todo for its session. Drag a todo onto a session in the sidebar to give it to that session, or onto the project to start a new session for it."
+                            }
+                            TodoOwner::Session(_) => {
+                                "Todos and notes for this session. Its agent can read them, and can claim todos from the project's list."
+                            }
+                        })
+                        .color(theme::subtle()),
+                    )
+                    .wrap(),
+                );
+            });
+            ui.add_space(8.0 * z);
+            self.add_section(ui, action);
             return;
         }
         let current = todos.iter().filter(|todo| !todo.done).collect::<Vec<_>>();
-        let rows = current
+        let filed = |todo: &Todo| section_of(todo, offers.sections);
+        let mut groups = Vec::with_capacity(offers.sections.len() + 1);
+        let mut loose = Group::starting(ui.cursor().top(), None);
+        for todo in current.iter().filter(|todo| filed(todo).is_none()) {
+            let rect = self.item(ui, todo, offers, action, open);
+            loose.push(todo, rect);
+        }
+        groups.push(loose);
+        let mut folded = sections::folded(ui.ctx());
+        for section in offers.sections {
+            let items = current
+                .iter()
+                .filter(|todo| filed(todo) == Some(section.id))
+                .map(|todo| **todo)
+                .collect::<Vec<_>>();
+            ui.add_space(10.0 * z);
+            let group = ui
+                .push_id(("section", section.id), |ui| {
+                    self.section(ui, section, &items, &mut folded, offers, action, open)
+                })
+                .inner;
+            groups.push(group);
+        }
+        ui.add_space(6.0 * z);
+        self.add_section(ui, action);
+        if let Some(refused) = drag_todo(ui, &groups, offers, action) {
+            self.error = Some(refused);
+        }
+        drag_section(ui, &groups, action);
+        let mut places = groups
             .iter()
-            .map(|todo| self.item(ui, todo, offers, action, open))
+            .flat_map(|group| group.rows.iter().map(|(todo, rect)| (todo.id, *rect)))
             .collect::<Vec<_>>();
-        reorder(ui, &current, &rows, action);
-        let mut places = current.iter().map(|t| t.id).zip(rows).collect::<Vec<_>>();
         let done = todos.iter().filter(|todo| todo.done).collect::<Vec<_>>();
         if !done.is_empty() {
-            ui.add_space(8.0 * z);
-            egui::CollapsingHeader::new(
-                RichText::new(format!("Done ({})", done.len())).color(theme::subtle()),
-            )
-            .id_salt("done_todos")
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0 * z;
+            ui.add_space(6.0 * z);
+            if sections::plain_header(ui, "Done", done.len(), !self.show_done) {
+                self.show_done = !self.show_done;
+            }
+            if self.show_done {
+                ui.add_space(2.0 * z);
                 for todo in done {
                     places.push((todo.id, self.item(ui, todo, offers, action, open)));
                 }
-            });
+            }
         }
         self.drop_files(ui, composer, &places);
+    }
+
+    /// One section: its heading, then what is filed under it unless it is folded.
+    #[allow(clippy::too_many_arguments)]
+    fn section<'a>(
+        &mut self,
+        ui: &mut egui::Ui,
+        section: &'a TodoSection,
+        items: &[&'a Todo],
+        folded: &mut std::collections::BTreeSet<Uuid>,
+        offers: Offers<'_>,
+        action: &mut Option<Action>,
+        open: &mut Option<(Uuid, Field)>,
+    ) -> Group<'a> {
+        let z = zoom(ui.ctx());
+        let held = egui::DragAndDrop::payload::<DraggedSection>(ui.ctx())
+            .is_some_and(|drag| drag.id == section.id);
+        if held {
+            ui.multiply_opacity(0.45);
+        }
+        let mut group = Group::starting(ui.cursor().top() - 4.0 * z, Some(section));
+        let naming = self
+            .naming
+            .as_mut()
+            .filter(|naming| naming.section == Some(section.id));
+        let header = sections::header(
+            ui,
+            section,
+            items.len(),
+            folded.contains(&section.id),
+            naming,
+        );
+        group.header = Some(header.place);
+        group.bottom = header.place.rect.bottom();
+        match header.named {
+            Typed::Entered(name) if name != section.name => {
+                self.ask(action, Action::RenameSection(section.id, name));
+            }
+            Typed::Entered(_) | Typed::Closed => self.naming = None,
+            Typed::Typing => {}
+        }
+        let mut fold = None;
+        if header.toggled {
+            fold = Some(!folded.contains(&section.id));
+        }
+        match header.choice {
+            Some(sections::Choice::Add) => {
+                self.adding = Some(Adding {
+                    section: section.id,
+                    title: String::new(),
+                    focus: true,
+                });
+                fold = Some(false);
+            }
+            Some(sections::Choice::Rename) => self.naming = Some(Naming::new(Some(section))),
+            Some(sections::Choice::Delete) => *action = Some(Action::DeleteSection(section.id)),
+            None => {}
+        }
+        if let Some(fold) = fold {
+            if fold {
+                folded.insert(section.id);
+            } else {
+                folded.remove(&section.id);
+            }
+            sections::set_folded(ui.ctx(), folded.clone());
+        }
+        group.folded = folded.contains(&section.id);
+        if group.folded {
+            return group;
+        }
+        ui.add_space(2.0 * z);
+        for todo in items {
+            let rect = self.item(ui, todo, offers, action, open);
+            group.push(todo, rect);
+        }
+        if let Some(adding) = self
+            .adding
+            .as_mut()
+            .filter(|adding| adding.section == section.id)
+        {
+            let (typed, rect) = sections::adding_row(ui, adding, &section.name);
+            group.bottom = rect.bottom();
+            match typed {
+                Typed::Entered(title) => self.ask(action, Action::AddTo(section.id, title)),
+                Typed::Closed => self.adding = None,
+                Typed::Typing => {}
+            }
+        } else if group.rows.is_empty() {
+            let place = sections::placeholder(ui);
+            group.placeholder = Some(place);
+            group.bottom = place.rect.bottom();
+        }
+        group
+    }
+
+    /// The line that adds a section, or the heading of one whose name is
+    /// being typed.
+    fn add_section(&mut self, ui: &mut egui::Ui, action: &mut Option<Action>) {
+        let Some(naming) = self.naming.as_mut().filter(|n| n.section.is_none()) else {
+            if sections::add_button(ui) {
+                self.naming = Some(Naming::new(None));
+            }
+            return;
+        };
+        match sections::new_section(ui, naming) {
+            Typed::Entered(name) => self.ask(action, Action::AddSection(name)),
+            Typed::Closed => self.naming = None,
+            Typed::Typing => {}
+        }
     }
 
     /// Takes image files dropped on the list from another app: on an item they
@@ -763,69 +1179,100 @@ impl TodoList {
         }
         let mut add = (enter && ready).then_some(TodoKind::Todo);
         let mut attach = false;
-        // Shown from the first click, so there is no need to know it is there,
-        // and for as long as something is typed.
-        let describe =
-            in_title || in_details || !self.draft.is_empty() || !self.draft_details.is_empty();
+        // At rest it is a plus and a few words. From the first click it is a
+        // field with its buttons, for as long as it is typed into or holds
+        // anything. A click on one of the buttons takes the keyboard from the
+        // line, but only once this frame has drawn them for it to land on.
+        let open = in_title
+            || in_details
+            || !self.draft.is_empty()
+            || !self.draft_details.is_empty()
+            || !self.draft_images.is_empty();
+        let z = zoom(ui.ctx());
+        let background = ui.painter().add(egui::Shape::Noop);
         let frame = egui::Frame::new()
-            .fill(theme::surface())
-            .stroke(egui::Stroke::new(1.0, theme::edge()))
-            .corner_radius(8)
-            .inner_margin(egui::Margin::symmetric(10, 6))
+            .inner_margin(field_margin(z))
             .show(ui, |ui| {
-                let z = zoom(ui.ctx());
+                ui.set_width(ui.available_width());
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0) * z;
                 ui.spacing_mut().interact_size.y = ROW * z;
+                ui.spacing_mut().item_spacing.x = 6.0 * z;
                 let field = |ui: &mut egui::Ui, draft: &mut String| {
                     ui.add(
                         egui::TextEdit::singleline(draft)
                             .id(id)
                             .frame(egui::Frame::NONE)
-                            .hint_text("Add a todo or a note…")
+                            .hint_text(
+                                RichText::new("Add a todo or a note…").color(theme::subtle()),
+                            )
                             .char_limit(MAX_TODO_TITLE)
                             .align(egui::Align2::LEFT_CENTER)
                             .desired_width(ui.available_width()),
                     );
                 };
-                let description = |ui: &mut egui::Ui, draft: &mut String| {
-                    if describe {
+                // A split pane can be too narrow for the field and its buttons.
+                let narrow = ui.available_width() < 380.0 * z;
+                // The plus, then the rest of the line where a row has its words.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP * z;
+                    let mark = add_mark(ui);
+                    mark.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            ui.is_enabled(),
+                            "Add a todo or a note",
+                        )
+                    });
+                    if mark.clicked() {
+                        ui.memory_mut(|memory| memory.request_focus(id));
+                    }
+                    if narrow {
+                        field(ui, &mut self.draft);
+                        return;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0 * z;
+                        // The buttons take their width first; the field gets the rest.
+                        if open {
+                            add = add_buttons(ui, ready).or(add);
+                            attach = attach_button(ui);
+                        }
+                        field(ui, &mut self.draft);
+                    });
+                });
+                if open {
+                    under_words(ui, |ui| {
                         ui.add(
-                            egui::TextEdit::multiline(draft)
+                            egui::TextEdit::multiline(&mut self.draft_details)
                                 .id(details_id)
                                 .frame(egui::Frame::NONE)
                                 .hint_text(DESCRIPTION_HINT)
                                 .char_limit(MAX_TODO_DETAILS)
-                                .font(egui::FontId::proportional(DETAILS_SIZE * zoom(ui.ctx())))
+                                .font(egui::FontId::proportional(DETAILS_SIZE * z))
                                 .return_key(NEW_LINE)
                                 .desired_rows(1)
                                 .desired_width(ui.available_width()),
                         );
-                    }
-                };
-                // A split pane can be too narrow for the field and both buttons.
-                if ui.available_width() < 380.0 * z {
-                    field(ui, &mut self.draft);
-                    description(ui, &mut self.draft_details);
-                    ui.horizontal(|ui| {
-                        attach = attach_button(ui);
-                        add = add_buttons(ui, ready, false).or(add);
+                        if narrow {
+                            ui.horizontal(|ui| {
+                                attach = attach_button(ui);
+                                add = add_buttons(ui, ready).or(add);
+                            });
+                        }
                     });
-                } else {
-                    // Inside a row, so the right-aligned part is one line tall.
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // The buttons take their width first; the field gets the rest.
-                            add = add_buttons(ui, ready, true).or(add);
-                            attach = attach_button(ui);
-                            field(ui, &mut self.draft);
-                        });
-                    });
-                    description(ui, &mut self.draft_details);
                 }
-                if let Some(id) = self.images.editable(ui, &[], &self.draft_images) {
-                    self.draft_images.retain(|image| image.id != id);
+                if !self.draft_images.is_empty() {
+                    let removed =
+                        under_words(ui, |ui| self.images.editable(ui, &[], &self.draft_images));
+                    if let Some(id) = removed {
+                        self.draft_images.retain(|image| image.id != id);
+                    }
                 }
             });
+        if open {
+            ui.painter()
+                .set(background, field_shape(frame.response.rect));
+        }
         if attach {
             self.images.pick(ui.ctx(), Place::Draft);
         }
@@ -974,45 +1421,282 @@ impl TodoList {
     }
 }
 
-/// Shows where a dragged item would go, and moves it there once it is dropped.
-fn reorder(ui: &mut egui::Ui, todos: &[&&Todo], rows: &[egui::Rect], action: &mut Option<Action>) {
-    let Some(drag) = egui::DragAndDrop::payload::<DraggedTodo>(ui.ctx()) else {
-        return;
+/// Where a todo held over the sidebar would go.
+#[derive(Clone, Copy)]
+enum Over<'a> {
+    /// To one of its project's sessions.
+    Session(&'a Target),
+    /// To a session started for it, once the user has chosen its agent.
+    NewSession,
+}
+
+impl Over<'_> {
+    /// Whether letting go here does something.
+    fn ready(self) -> bool {
+        match self {
+            Over::Session(target) => target.ready,
+            Over::NewSession => true,
+        }
+    }
+}
+
+/// The section of its list an item is filed under. A section the list does
+/// not have is none.
+fn section_of(todo: &Todo, sections: &[&TodoSection]) -> Option<Uuid> {
+    todo.section
+        .filter(|id| sections.iter().any(|section| section.id == *id))
+}
+
+/// A part of a list as it was drawn: what is in no section, or one section.
+struct Group<'a> {
+    section: Option<&'a TodoSection>,
+    /// The section's heading.
+    header: Option<Landing>,
+    /// The section's items are not showing.
+    folded: bool,
+    /// The items that are showing, and where.
+    rows: Vec<(&'a Todo, egui::Rect)>,
+    /// What stands for the items of a section that has none.
+    placeholder: Option<Landing>,
+    /// Where it starts: a pointer from here to the next group is in this one.
+    top: f32,
+    bottom: f32,
+}
+
+impl<'a> Group<'a> {
+    fn starting(top: f32, section: Option<&'a TodoSection>) -> Self {
+        Self {
+            section,
+            header: None,
+            folded: false,
+            rows: vec![],
+            placeholder: None,
+            top,
+            bottom: top,
+        }
+    }
+
+    fn push(&mut self, todo: &'a Todo, rect: egui::Rect) {
+        self.bottom = rect.bottom();
+        self.rows.push((todo, rect));
+    }
+
+    fn id(&self) -> Option<Uuid> {
+        self.section.map(|section| section.id)
+    }
+}
+
+/// Where in a list a held item would go.
+enum Slot {
+    /// Under a section, after what it has: on its heading, or on the line
+    /// that stands for the items of an empty one.
+    Section(Landing),
+    /// In front of the item at this place among the group's rows, or after
+    /// them all.
+    Before(usize),
+    /// Out of every section, on a list that has nothing there yet.
+    Loose,
+}
+
+/// The group a held item is over, and where in it.
+fn slot_at(ui: &egui::Ui, groups: &[Group<'_>], pointer: egui::Pos2) -> (usize, Slot) {
+    let index = groups
+        .iter()
+        .rposition(|group| group.top <= pointer.y)
+        .unwrap_or(0);
+    let group = &groups[index];
+    // The line that shows where it would go is as wide as the list's words.
+    let z = zoom(ui.ctx());
+    let rows = group
+        .rows
+        .iter()
+        .map(|(_, rect)| words(*rect, z))
+        .collect::<Vec<_>>();
+    let slot = match (group.header, group.placeholder) {
+        (Some(header), _) if group.folded || pointer.y <= header.rect.bottom() => {
+            Slot::Section(header)
+        }
+        (_, Some(placeholder)) => Slot::Section(placeholder),
+        (Some(header), None) if rows.is_empty() => Slot::Section(header),
+        (None, _) if rows.is_empty() => Slot::Loose,
+        _ => Slot::Before(insertion(ui, &rows, pointer)),
     };
+    (index, slot)
+}
+
+/// Shows where a dragged item would go, and takes it there once it is dropped:
+/// to another place in its list, under one of the list's sections, to a
+/// session of its project, or to a new session there. Returns why a session
+/// could not be given it.
+fn drag_todo(
+    ui: &mut egui::Ui,
+    groups: &[Group<'_>],
+    offers: Offers<'_>,
+    action: &mut Option<Action>,
+) -> Option<String> {
+    let drag = egui::DragAndDrop::payload::<DraggedTodo>(ui.ctx())?;
     // The drag may have started in another list that is showing.
-    let Some(from) = todos.iter().position(|todo| todo.id == drag.0) else {
+    let (home, from) = groups.iter().enumerate().find_map(|(index, group)| {
+        let row = group.rows.iter().position(|(todo, _)| todo.id == drag.id)?;
+        Some((index, row))
+    })?;
+    let (todo, row) = groups[home].rows[from];
+    // Over the row of its project or of one of the project's sessions, a todo
+    // is on its way there.
+    let over = drag_position(ui)
+        .filter(|_| drag.project.is_some())
+        .and_then(|(pointer, dropped)| {
+            let row = assign::row_at(ui.ctx(), pointer)?;
+            let over = match row.place {
+                assign::Place::Session(session) => {
+                    Over::Session(offers.targets.iter().find(|t| t.id == session)?)
+                }
+                assign::Place::Project(project) => {
+                    (offers.start && drag.project == Some(project)).then_some(Over::NewSession)?
+                }
+            };
+            Some((over, row, dropped))
+        });
+    let pane = ui.clip_rect();
+    let held = ui.input(|i| i.pointer.hover_pos().filter(|_| i.pointer.primary_down()));
+    if let Some(pointer) = held {
+        let (cursor, summary) = match over {
+            Some((Over::Session(target), ..)) if target.ready => (
+                egui::CursorIcon::Grabbing,
+                format!("Send to {}", target.title),
+            ),
+            Some((Over::Session(target), ..)) => (egui::CursorIcon::NoDrop, not_ready(target)),
+            Some((Over::NewSession, ..)) => {
+                (egui::CursorIcon::Grabbing, "Start a new session".to_owned())
+            }
+            None => (
+                egui::CursorIcon::Grabbing,
+                todo.details.lines().next().unwrap_or_default().to_owned(),
+            ),
+        };
+        ui.ctx().set_cursor_icon(cursor);
+        paint_drag_preview(ui, pointer, row.width(), &todo.title, &summary);
+        scroll_near_edge(ui, pane, pointer, EDGE);
+    }
+    if let Some((over, row, dropped)) = over {
+        row.paint_target(ui.ctx(), over.ready());
+        if !dropped {
+            return None;
+        }
+        ui.ctx().request_repaint();
+        match over {
+            Over::Session(target) if !target.ready => {
+                return Some(format!(
+                    "{} is {}, so the todo stayed on the project's list. Drop it there once it is ready.",
+                    target.title,
+                    not_ready(target).to_lowercase()
+                ));
+            }
+            Over::Session(target) => *action = Some(Action::Assign(todo.id, target.id)),
+            // As its menu does: the user chooses the agent before it starts.
+            Over::NewSession => *action = Some(Action::Start(todo.id)),
+        }
+        return None;
+    }
+    let (pointer, dropped) = held_over(ui, pane)?;
+    let (index, slot) = slot_at(ui, groups, pointer);
+    let group = &groups[index];
+    let moved = match slot {
+        Slot::Section(place) => {
+            paint_target(ui, place.rect, place.background);
+            (index != home).then(|| Action::Place(todo.id, group.id(), None))
+        }
+        Slot::Loose => {
+            let z = zoom(ui.ctx());
+            let across = groups.iter().find_map(|group| group.header);
+            let across = across.map_or(pane.x_range(), |header| words(header.rect, z).x_range());
+            paint_insertion(ui, across, group.top + 2.0 * z);
+            (index != home).then_some(Action::Place(todo.id, None, None))
+        }
+        Slot::Before(slot) => {
+            let before = group.rows.get(slot).map(|(todo, _)| todo.id);
+            if index != home {
+                Some(Action::Place(todo.id, group.id(), before))
+            } else {
+                // Let go beside where it was, it stays.
+                (slot != from && slot != from + 1).then_some(Action::Move(todo.id, before))
+            }
+        }
+    };
+    if dropped && let Some(moved) = moved {
+        *action = Some(moved);
+        ui.ctx().request_repaint();
+    }
+    None
+}
+
+/// Shows where a dragged section would go among the list's sections, and
+/// takes it there once it is dropped.
+fn drag_section(ui: &mut egui::Ui, groups: &[Group<'_>], action: &mut Option<Action>) {
+    let Some(drag) = egui::DragAndDrop::payload::<DraggedSection>(ui.ctx()) else {
         return;
     };
+    let blocks = groups
+        .iter()
+        .filter_map(|group| Some((group, group.section?, group.header?.rect)))
+        .collect::<Vec<_>>();
+    // The drag may have started in another list that is showing.
+    let Some(from) = blocks
+        .iter()
+        .position(|(_, section, _)| section.id == drag.id)
+    else {
+        return;
+    };
+    let (group, section, header) = blocks[from];
     let pane = ui.clip_rect();
     let held = ui.input(|i| i.pointer.hover_pos().filter(|_| i.pointer.primary_down()));
     if let Some(pointer) = held {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        let todo = todos[from];
-        let summary = todo.details.lines().next().unwrap_or_default();
-        paint_drag_preview(ui, pointer, rows[from].width(), &todo.title, summary);
-        // Holding an item near an edge brings the rest of a long list into view.
-        let above = (pane.top() + EDGE - pointer.y).clamp(0.0, EDGE);
-        let below = (pointer.y - pane.bottom() + EDGE).clamp(0.0, EDGE);
-        if above != below && pane.x_range().contains(pointer.x) {
-            let points = (above - below) / EDGE * 900.0 * ui.input(|i| i.stable_dt.min(0.05));
-            ui.scroll_with_delta_animation(
-                egui::vec2(0.0, points),
-                egui::style::ScrollAnimation::none(),
-            );
-            ui.ctx().request_repaint();
-        }
+        let summary = match group.rows.len() {
+            _ if group.folded => String::new(),
+            0 => "Nothing in it".to_owned(),
+            1 => "1 item".to_owned(),
+            count => format!("{count} items"),
+        };
+        paint_drag_preview(ui, pointer, header.width(), &section.name, &summary);
+        scroll_near_edge(ui, pane, pointer, EDGE);
     }
-    if let Some(to) = reorder_target(ui, rows, from, pane) {
-        let mut others = todos.iter().filter(|todo| todo.id != drag.0);
-        *action = Some(Action::Move(drag.0, others.nth(to).map(|todo| todo.id)));
+    let Some((pointer, dropped)) = held_over(ui, pane) else {
+        return;
+    };
+    let middle = |group: &Group<'_>, header: egui::Rect| (header.top() + group.bottom) * 0.5;
+    let slot = blocks.partition_point(|(group, _, header)| middle(group, *header) <= pointer.y);
+    let gap = 4.0 * zoom(ui.ctx());
+    let y = match blocks.get(slot) {
+        Some((_, _, header)) => header.top() - gap,
+        None => {
+            blocks
+                .last()
+                .map_or(header.top(), |(group, ..)| group.bottom)
+                + gap
+        }
+    };
+    paint_insertion(ui, words(header, zoom(ui.ctx())).x_range(), y);
+    if dropped && slot != from && slot != from + 1 {
+        let before = blocks.get(slot).map(|(_, section, _)| section.id);
+        *action = Some(Action::MoveSection(section.id, before));
         ui.ctx().request_repaint();
     }
+}
+
+/// Why a todo cannot be sent to a session now.
+fn not_ready(target: &Target) -> String {
+    format!("Not ready for a message ({})", target.state.to_lowercase())
 }
 
 /// The button that chooses image files, by an item's other buttons.
 fn attach_button(ui: &mut egui::Ui) -> bool {
     let z = zoom(ui.ctx());
-    let response = ui.add(egui::Button::new("").min_size(egui::vec2(28.0 * z, 0.0)));
+    let response = ui.add(
+        egui::Button::new("")
+            .min_size(egui::vec2(28.0 * z, 0.0))
+            .frame_when_inactive(false),
+    );
     let color = if response.hovered() {
         theme::title()
     } else {
@@ -1027,30 +1711,22 @@ fn attach_button(ui: &mut egui::Ui) -> bool {
         .clicked()
 }
 
-/// "Add todo" then "Add note", as read from the left in either layout.
-fn add_buttons(ui: &mut egui::Ui, ready: bool, right_to_left: bool) -> Option<TodoKind> {
-    let mut buttons = [
-        (
-            TodoKind::Todo,
-            "Add todo",
-            "Add it to the list as something to do (Enter)",
-        ),
-        (
-            TodoKind::Note,
-            "Add note",
-            "Add it as a note: kept in the list, with nothing to complete",
-        ),
-    ];
-    if right_to_left {
-        buttons.reverse();
-    }
+/// "Add todo", then "Add note" on its inner side: the button that Enter
+/// presses is the first one from the edge the line's buttons are laid out from.
+fn add_buttons(ui: &mut egui::Ui, ready: bool) -> Option<TodoKind> {
     let mut add = None;
-    for (kind, label, hint) in buttons {
-        if ui
-            .add_enabled(ready, egui::Button::new(label))
-            .on_hover_text(hint)
-            .clicked()
-        {
+    for kind in [TodoKind::Todo, TodoKind::Note] {
+        let response = match kind {
+            TodoKind::Todo => add_todo_button(ui, ready)
+                .on_hover_text("Add it to the list as something to do (Enter)"),
+            TodoKind::Note => {
+                // An outline alone, beside the button that is filled in.
+                let button = egui::Button::new("Add note").fill(egui::Color32::TRANSPARENT);
+                ui.add_enabled(ready, button)
+                    .on_hover_text("Add it as a note: kept in the list, with nothing to complete")
+            }
+        };
+        if response.clicked() {
             add = Some(kind);
         }
     }
@@ -1068,7 +1744,7 @@ fn row(
     action: &mut Option<Action>,
 ) -> (Option<Field>, egui::Rect) {
     let dragged =
-        egui::DragAndDrop::payload::<DraggedTodo>(ui.ctx()).is_some_and(|drag| drag.0 == todo.id);
+        egui::DragAndDrop::payload::<DraggedTodo>(ui.ctx()).is_some_and(|drag| drag.id == todo.id);
     if dragged {
         ui.multiply_opacity(0.45);
     }
@@ -1078,22 +1754,19 @@ fn row(
     let mark_height = MARK.y * z;
     let quick_press = quick_drag_origin(ui);
     let background = ui.painter().add(egui::Shape::Noop);
+    // Where the ⋯ is, and whether it shows without the pointer on the row.
+    let mut more = None;
     let frame = egui::Frame::new()
-        .inner_margin(egui::Margin {
-            left: (GRIP * z).round() as i8,
-            right: 6,
-            top: 5,
-            bottom: 5,
-        })
+        .inner_margin(row_margin(z, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             // The mark, a line of title and the menu button share one height.
             ui.spacing_mut().interact_size.y = mark_height;
             ui.spacing_mut().button_padding = egui::vec2(4.0, 2.0) * z;
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0 * z;
+                ui.spacing_mut().item_spacing.x = GAP * z;
                 mark(ui, todo, action);
-                let width = (ui.available_width() - 32.0 * z).max(40.0);
+                let width = (ui.available_width() - (MORE + GAP) * z).max(40.0);
                 let column = egui::Layout::top_down(egui::Align::Min);
                 ui.allocate_ui_with_layout(egui::vec2(width, mark_height), column, |ui| {
                     ui.set_width(width);
@@ -1145,19 +1818,13 @@ fn row(
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    let (response, _) = theme::menu_button(
+                    let (response, open) = theme::menu_button(
                         egui::Button::new("")
-                            .min_size(egui::vec2(24.0 * z, mark_height))
+                            .min_size(egui::vec2(MORE * z, mark_height))
                             .frame_when_inactive(false),
                     )
                     .ui(ui, |ui| menu(ui, todo, offers, action, &mut choice));
-                    for x in [-4.0, 0.0, 4.0] {
-                        ui.painter().circle_filled(
-                            response.rect.center() + egui::vec2(x * z, 0.0),
-                            1.2 * z,
-                            theme::subtle(),
-                        );
-                    }
+                    more = Some((response.rect, open.is_some() || response.has_focus()));
                     let label = format!("Actions for {}", todo.title);
                     response.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label)
@@ -1168,14 +1835,24 @@ fn row(
         });
     let rect = frame.response.rect;
     let hovered = ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx());
+    // Fainter than the band of a heading, which is filled in all the time.
     if hovered {
         ui.painter().set(
             background,
-            egui::epaint::RectShape::filled(rect, 6, theme::hover()),
+            egui::epaint::RectShape::filled(rect, ROUND, theme::surface()),
         );
     }
+    // The ⋯ shows on the row the pointer is on, and while its menu is open.
+    if let Some((more, shown)) = more
+        && (hovered || shown)
+    {
+        sections::paint_more(ui.painter(), more.center(), z, theme::subtle());
+    }
     if !todo.done {
-        let grip = egui::Rect::from_min_size(rect.min, egui::vec2(GRIP * z, mark_height + 10.0));
+        let grip = egui::Rect::from_min_size(
+            rect.min + egui::vec2((LEAD - GRIP) * z, 0.0),
+            egui::vec2(GRIP * z, mark_height + 12.0),
+        );
         let id = ui.make_persistent_id("grip");
         let response = ui.interact(grip, id, egui::Sense::drag());
         drag_source(&response, todo, quick_press);
@@ -1187,9 +1864,25 @@ fn row(
             };
             paint_grip(ui.painter(), grip.center(), z, color);
         }
+        // A todo an agent could claim can be handed to one of the sessions
+        // listed, or to a new one.
+        let claimable = DraggedTodo::of(todo).project.is_some();
+        let hint = match (
+            claimable && offers.start,
+            claimable && !offers.targets.is_empty(),
+        ) {
+            (true, true) => {
+                "Drag to reorder. Drop it on one of the project's sessions to send it there, or on the project to start a new session"
+            }
+            (true, false) => "Drag to reorder, or onto the project to start a new session",
+            (false, true) => {
+                "Drag to reorder, or onto one of the project's sessions to send it there"
+            }
+            (false, false) => "Drag to reorder",
+        };
         response
             .on_hover_cursor(egui::CursorIcon::Grab)
-            .on_hover_text("Drag to reorder");
+            .on_hover_text(hint);
     }
     if choice == Some(Choice::Attach) {
         images.pick(ui.ctx(), Place::Item(todo.id));
@@ -1206,7 +1899,7 @@ fn drag_source(response: &egui::Response, todo: &Todo, quick_press: Option<egui:
     if response.drag_started_by(egui::PointerButton::Primary)
         || quick_press.is_some_and(|pos| response.interact_rect.contains(pos))
     {
-        egui::DragAndDrop::set_payload(&response.ctx, DraggedTodo(todo.id));
+        egui::DragAndDrop::set_payload(&response.ctx, DraggedTodo::of(todo));
     }
 }
 
@@ -1283,6 +1976,34 @@ fn menu(
             *action = Some(Action::Complete(todo.id, !todo.done));
             ui.close();
         }
+    }
+    if !offers.sections.is_empty() {
+        let filed = section_of(todo, offers.sections);
+        ui.menu_button("Move to section", |ui| {
+            crate::settings::view::scale_style(ui, z);
+            ui.set_min_width(160.0 * z);
+            ui.set_max_width(260.0 * z);
+            egui::ScrollArea::vertical()
+                .max_height(320.0 * z)
+                .show(ui, |ui| {
+                    let none = std::iter::once((None, "No section"));
+                    let named = offers
+                        .sections
+                        .iter()
+                        .map(|section| (Some(section.id), &*section.name));
+                    for (section, name) in none.chain(named) {
+                        // Where it is now is marked, and choosing it changes nothing.
+                        let here = section == filed;
+                        let button = egui::Button::new(name).selected(here).truncate();
+                        if ui.add(button).clicked() {
+                            if !here {
+                                *action = Some(Action::Place(todo.id, section, None));
+                            }
+                            ui.close();
+                        }
+                    }
+                });
+        });
     }
     ui.separator();
     if ui.button("Delete").clicked() {
@@ -1497,7 +2218,11 @@ mod tests {
         theme::install(&ctx);
         let (mut workspace, owner) = fixture();
         add(&mut workspace, owner, TodoKind::Todo, "Write the tests");
-        let mut list = TodoList::default();
+        // Something is typed, so the line for a new item shows its buttons.
+        let mut list = TodoList {
+            draft: "Typed".into(),
+            ..Default::default()
+        };
         let mut measure = |scale: f32| {
             crate::settings::view::with_todos_scale(&ctx, scale, || {
                 draw(&ctx, &mut list, &workspace, owner, SIZE, vec![]);
@@ -1530,11 +2255,11 @@ mod tests {
         let finished = add(&mut workspace, owner, TodoKind::Todo, "Read the code");
         workspace.complete_todo(finished, true).unwrap();
         add(&mut workspace, project, TodoKind::Todo, "On the project");
+        // What its tab counts: the todos of this list that are still to do.
         assert_eq!(open_count(&workspace, owner), 1);
-        assert_eq!(tab_label(&workspace, owner), "Todos (1)");
-        assert_eq!(tab_label(&workspace, project), "Todos (1)");
+        assert_eq!(open_count(&workspace, project), 1);
         workspace.todos.retain(|todo| todo.owner != project);
-        assert_eq!(tab_label(&workspace, project), "Todos");
+        assert_eq!(open_count(&workspace, project), 0);
 
         draw(&ctx, &mut list, &workspace, owner, SIZE, vec![]);
         let (_, output, _) = draw(&ctx, &mut list, &workspace, owner, SIZE, vec![]);
@@ -1547,7 +2272,10 @@ mod tests {
         );
         assert!(text_rect(&output, "On the project").is_none());
         assert!(text_rect(&output, "Read the code").is_none());
-        let done = rect(&output, "Done (1)");
+        // The finished todos are under a heading of their own, which says how many.
+        let done = rect(&output, "DONE");
+        let count = rect(&output, "1");
+        assert!(count.left() > done.right() && count.top() < done.bottom());
         draw(
             &ctx,
             &mut list,
@@ -1556,9 +2284,6 @@ mod tests {
             SIZE,
             click(done.center()),
         );
-        for _ in 0..20 {
-            draw(&ctx, &mut list, &workspace, owner, SIZE, vec![]);
-        }
         let (_, output, _) = draw(&ctx, &mut list, &workspace, owner, SIZE, vec![]);
         let reopened = rect(&output, "Read the code");
         let (_, _, action) = draw(
@@ -1581,6 +2306,10 @@ mod tests {
         draw(&ctx, &mut list, &workspace, owner, SIZE, vec![]);
         let (_, output, _) = draw(&ctx, &mut list, &workspace, owner, SIZE, vec![]);
         let field = rect(&output, "Add a todo or a note…");
+        // At rest the line is a plus and its words. Its buttons come with the
+        // first click.
+        assert!(text_rect(&output, "Add todo").is_none());
+        assert!(text_rect(&output, "Add note").is_none());
         // Nothing typed: neither Enter nor the buttons add anything.
         draw(
             &ctx,
@@ -1601,7 +2330,8 @@ mod tests {
         assert!(action.is_none());
         let add_todo = rect(&output, "Add todo").center();
         let add_note = rect(&output, "Add note").center();
-        assert!(field.right() < add_todo.x && add_todo.x < add_note.x);
+        // "Add todo", which Enter presses, ends the line.
+        assert!(field.right() < add_note.x && add_note.x < add_todo.x);
         let (_, _, action) = draw(&ctx, &mut list, &workspace, owner, SIZE, click(add_note));
         assert!(action.is_none());
 
@@ -2013,6 +2743,7 @@ mod tests {
             let offers = Offers {
                 start: start.get(),
                 targets: &[],
+                sections: &[],
             };
             let (mut action, mut choice) = (None, None);
             let mut output = ctx.run_ui(
@@ -2085,14 +2816,18 @@ mod tests {
             StartSession::of(&workspace, bare, Path::new("/data")),
             Some(StartSession {
                 project,
-                prompt: "Write the tests".into()
+                prompt: "Write the tests".into(),
+                // It stays with the session that has it.
+                todo: None,
             })
         );
         assert_eq!(
             StartSession::of(&workspace, described, Path::new("/data")),
             Some(StartSession {
                 project,
-                prompt: "Fix the sidebar\n\nHide the gear button.\nKeep the tooltip.".into()
+                prompt: "Fix the sidebar\n\nHide the gear button.\nKeep the tooltip.".into(),
+                // One on the project's list goes to the session started for it.
+                todo: Some(described),
             })
         );
         assert_eq!(
@@ -2107,6 +2842,11 @@ mod tests {
         ctx.data_mut(|data| data.insert_temp(StartSession::id(), request.clone()));
         assert_eq!(StartSession::take(&ctx), Some(request));
         assert_eq!(StartSession::take(&ctx), None);
+
+        // A todo that is done stays where it is.
+        workspace.complete_todo(described, true).unwrap();
+        let done = StartSession::of(&workspace, described, Path::new("/data")).unwrap();
+        assert_eq!(done.todo, None);
     }
 
     fn target(title: &str, state: &'static str, ready: bool) -> Target {
@@ -2133,6 +2873,7 @@ mod tests {
             let offers = Offers {
                 start: false,
                 targets,
+                sections: &[],
             };
             let (mut action, mut choice) = (None, None);
             let mut output = ctx.run_ui(
@@ -2358,6 +3099,217 @@ mod tests {
             }
         }
         assert_eq!(second, workspace.todos[2].id);
+    }
+
+    /// The list beside rows of projects and sessions, as the sidebar lists
+    /// them. Returns where those rows are.
+    fn draw_beside(
+        ctx: &egui::Context,
+        list: &mut TodoList,
+        workspace: &Workspace,
+        owner: TodoOwner,
+        targets: &[Target],
+        places: &[assign::Place],
+        events: Vec<egui::Event>,
+    ) -> (Vec<egui::Rect>, egui::FullOutput, Option<Action>) {
+        let mut rows = vec![];
+        let mut action = None;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::Panel::left("sessions")
+                    .exact_size(200.0)
+                    .show(ui, |ui| {
+                        for place in places {
+                            let size = egui::vec2(ui.available_width(), 30.0);
+                            let (row, _) = ui.allocate_exact_size(size, egui::Sense::click());
+                            match *place {
+                                assign::Place::Session(session) => session_row(ui, session, row),
+                                assign::Place::Project(project) => project_row(ui, project, row),
+                            }
+                            rows.push(row);
+                        }
+                    });
+                egui::CentralPanel::default().show(ui, |ui| {
+                    action = list.show(ui, workspace, owner, targets);
+                });
+            },
+        );
+        output.textures_delta.clear();
+        (rows, output, action)
+    }
+
+    #[test]
+    fn a_todo_dropped_on_a_session_of_its_project_goes_to_that_session() {
+        let (mut workspace, own) = fixture();
+        let project = TodoOwner::Project(workspace.projects[0].id);
+        let todo = add(&mut workspace, project, TodoKind::Todo, "Fix the sidebar");
+        let note = add(&mut workspace, project, TodoKind::Note, "Uses egui");
+        let claimed = add(&mut workspace, own, TodoKind::Todo, "Claimed");
+        let targets = [
+            target("Builder", "Ready", true),
+            target("Reviewer", "Working", false),
+        ];
+        let (builder, reviewer) = (targets[0].id, targets[1].id);
+        // The last row is a session of another project.
+        let sessions = [builder, reviewer, Uuid::new_v4()].map(assign::Place::Session);
+        let marked = |output: &egui::FullOutput, row: egui::Rect, stroke: egui::Stroke| {
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(shape)
+                    if shape.rect == row && shape.stroke == stroke)
+            })
+        };
+        let inviting = egui::Stroke::new(2.0, theme::accent());
+        // The list, what is dragged, the row it is dropped on, and what comes of it.
+        for (owner, from, onto, expected) in [
+            (
+                project,
+                "Fix the sidebar",
+                0,
+                Some(Action::Assign(todo, builder)),
+            ),
+            // An agent that cannot be told of the todo is not given it.
+            (project, "Fix the sidebar", 1, None),
+            (project, "Fix the sidebar", 2, None),
+            // What no agent could claim stays on its list.
+            (project, "Uses egui", 0, None),
+            (own, "Claimed", 0, None),
+        ] {
+            for fast in [false, true] {
+                let ctx = egui::Context::default();
+                theme::install(&ctx);
+                let mut list = TodoList::default();
+                let frame = |list: &mut TodoList, events| {
+                    draw_beside(&ctx, list, &workspace, owner, &targets, &sessions, events)
+                };
+                frame(&mut list, vec![]);
+                let (rows, output, _) = frame(&mut list, vec![]);
+                let start = rect(&output, from).center();
+                let end = rows[onto].center();
+                let case = format!("{from} onto row {onto}, fast: {fast}");
+                let action = if fast {
+                    let press = [egui::Event::PointerMoved(start), button(start, true)];
+                    let drop = [egui::Event::PointerMoved(end), button(end, false)];
+                    frame(&mut list, [press, drop].concat()).2
+                } else {
+                    frame(
+                        &mut list,
+                        vec![egui::Event::PointerMoved(start), button(start, true)],
+                    );
+                    let nudge = start + egui::vec2(0.0, 10.0);
+                    frame(&mut list, vec![egui::Event::PointerMoved(nudge)]);
+                    let (_, output, action) =
+                        frame(&mut list, vec![egui::Event::PointerMoved(end)]);
+                    assert_eq!(action, None, "{case}");
+                    // The row says whether it takes the todo, and the todo says where it is going.
+                    let held = texts(&output);
+                    let says = |text: &str| held.iter().any(|(line, _)| line == text);
+                    let offered = owner == project && from == "Fix the sidebar" && onto < 2;
+                    assert_eq!(marked(&output, rows[onto], inviting), expected.is_some());
+                    assert_eq!(says("Send to Builder"), expected.is_some(), "{case}");
+                    assert_eq!(
+                        says("Not ready for a message (working)"),
+                        offered && expected.is_none(),
+                        "{case}"
+                    );
+                    frame(&mut list, vec![button(end, false)]).2
+                };
+                assert_eq!(action, expected, "{case}");
+                // Only a session that could have been given it says why it was not.
+                let refused = list.error.take();
+                assert_eq!(
+                    refused.is_some(),
+                    owner == project && from == "Fix the sidebar" && onto == 1,
+                    "{case}: {refused:?}"
+                );
+                if let Some(refused) = refused {
+                    assert_eq!(
+                        refused,
+                        "Reviewer is not ready for a message (working), so the todo stayed on the project's list. Drop it there once it is ready."
+                    );
+                }
+                let (rows, output, action) = frame(&mut list, vec![]);
+                assert!(action.is_none() && list.editing.is_none(), "{case}");
+                assert!(!marked(&output, rows[onto], inviting), "{case}");
+            }
+        }
+        assert_eq!(workspace.todos(project).count(), 2);
+        assert!(workspace.todos.iter().any(|item| item.id == note));
+        assert!(workspace.todos.iter().any(|item| item.id == claimed));
+    }
+
+    #[test]
+    fn a_todo_dropped_on_its_project_asks_to_start_a_session_for_it() {
+        let (mut workspace, own) = fixture();
+        let home = workspace.projects[0].id;
+        let project = TodoOwner::Project(home);
+        let todo = add(&mut workspace, project, TodoKind::Todo, "Fix the sidebar");
+        add(&mut workspace, project, TodoKind::Note, "Uses egui");
+        add(&mut workspace, own, TodoKind::Todo, "Claimed");
+        // The project's own row, then another project's.
+        let places = [home, Uuid::new_v4()].map(assign::Place::Project);
+        let inviting = egui::Stroke::new(2.0, theme::accent());
+        let marked = |output: &egui::FullOutput, row: egui::Rect| {
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(shape)
+                    if shape.rect == row && shape.stroke == inviting)
+            })
+        };
+        // The list, what is dragged, the row it is dropped on, and what comes of it.
+        for (owner, from, onto, expected) in [
+            (project, "Fix the sidebar", 0, Some(Action::Start(todo))),
+            (project, "Fix the sidebar", 1, None),
+            // What a new session could not be given stays on its list.
+            (project, "Uses egui", 0, None),
+            (own, "Claimed", 0, None),
+        ] {
+            for fast in [false, true] {
+                let ctx = egui::Context::default();
+                theme::install(&ctx);
+                let mut list = TodoList::default();
+                let frame = |list: &mut TodoList, events| {
+                    draw_beside(&ctx, list, &workspace, owner, &[], &places, events)
+                };
+                frame(&mut list, vec![]);
+                let (rows, output, _) = frame(&mut list, vec![]);
+                let start = rect(&output, from).center();
+                let end = rows[onto].center();
+                let case = format!("{from} onto row {onto}, fast: {fast}");
+                let action = if fast {
+                    let press = [egui::Event::PointerMoved(start), button(start, true)];
+                    let drop = [egui::Event::PointerMoved(end), button(end, false)];
+                    frame(&mut list, [press, drop].concat()).2
+                } else {
+                    frame(
+                        &mut list,
+                        vec![egui::Event::PointerMoved(start), button(start, true)],
+                    );
+                    let nudge = start + egui::vec2(0.0, 10.0);
+                    frame(&mut list, vec![egui::Event::PointerMoved(nudge)]);
+                    let (_, output, action) =
+                        frame(&mut list, vec![egui::Event::PointerMoved(end)]);
+                    assert_eq!(action, None, "{case}");
+                    // The row invites the todo, and the todo says what dropping it does.
+                    let says = texts(&output)
+                        .iter()
+                        .any(|(line, _)| line == "Start a new session");
+                    assert_eq!(marked(&output, rows[onto]), expected.is_some(), "{case}");
+                    assert_eq!(says, expected.is_some(), "{case}");
+                    frame(&mut list, vec![button(end, false)]).2
+                };
+                assert_eq!(action, expected, "{case}");
+                assert_eq!(list.error.take(), None, "{case}");
+                let (rows, output, action) = frame(&mut list, vec![]);
+                assert!(action.is_none() && list.editing.is_none(), "{case}");
+                assert!(!marked(&output, rows[onto]), "{case}");
+            }
+        }
+        // The todo stays on its list until the session is started.
+        assert_eq!(workspace.todos(project).count(), 2);
     }
 
     #[test]
@@ -2799,25 +3751,41 @@ mod tests {
                     "{label} at {size}"
                 );
             }
-            // The list fills a narrow pane and sits in the middle of a wide one.
+            // The list fills a narrow pane and sits in the middle of a wide
+            // one. Its rows start ahead of it and end past it, where the
+            // window has the room, and nothing is drawn outside them.
             let width = area.width().min(MAX_WIDTH);
             let left = area.left() + ((area.width() - width) / 2.0).round();
+            let rows = (left - LEAD).max(0.0)..=(left + width + LEAD).min(size.x);
             for (text, rect) in &texts {
                 assert!(
-                    rect.left() >= left - 0.5 && rect.right() <= left + width + 0.5,
-                    "{text:?} leaves the list's column at {size}: {rect:?} in {area:?}"
+                    rect.left() >= rows.start() - 0.5 && rect.right() <= rows.end() + 0.5,
+                    "{text:?} leaves the list's rows at {size}: {rect:?} in {area:?}"
+                );
+            }
+            let edge = |start: &str| {
+                let (_, rect) = texts
+                    .iter()
+                    .find(|(text, _)| text.starts_with(start))
+                    .unwrap();
+                *rect
+            };
+            // What is typed and what is listed start on one edge, after the
+            // marks, and the titles end before the ⋯ of their rows.
+            let words = rows.start() + LEAD + MARK.x + GAP;
+            for start in ["Something typed", "A very long", "Details ", "Short note"] {
+                let rect = edge(start);
+                assert!(
+                    (rect.left() - words).abs() < 0.5 && rect.right() <= rows.end() - LEAD - MORE,
+                    "{start:?} at {size}: {rect:?} in {rows:?}"
                 );
             }
             if area.width() > MAX_WIDTH {
                 assert!(left - area.left() > 200.0, "Room on both sides at {size}");
-                let edge = |label: &str| {
-                    let (_, rect) = texts.iter().find(|(text, _)| text == label).unwrap();
-                    *rect
-                };
-                let (typed, add_note) = (edge("Something typed"), edge("Add note"));
+                let add_todo = edge("Add todo");
                 assert!(
-                    typed.left() - left < 24.0 && left + width - add_note.right() < 24.0,
-                    "The line to add an item spans the column: {typed:?} to {add_note:?}"
+                    rows.end() - add_todo.right() < 24.0,
+                    "The line to add an item runs to the end of the rows: {add_todo:?}"
                 );
             }
             // Only the start of long details is shown under the title.
@@ -2827,5 +3795,722 @@ mod tests {
                 .expect("Details under the title");
             assert!(shown.1.height() < 60.0, "{:?}", shown.1);
         }
+    }
+
+    /// A list with an item in no section, two under Infrastructure, one under
+    /// Urgent and none under Someday.
+    struct Sectioned {
+        workspace: Workspace,
+        owner: TodoOwner,
+        loose: Uuid,
+        ci: Uuid,
+        keys: Uuid,
+        sidebar: Uuid,
+        infra: Uuid,
+        urgent: Uuid,
+        someday: Uuid,
+    }
+
+    fn sectioned() -> Sectioned {
+        let (mut workspace, owner) = fixture();
+        let loose = add(&mut workspace, owner, TodoKind::Todo, "Loose");
+        let ci = add(&mut workspace, owner, TodoKind::Todo, "Move CI");
+        let keys = add(&mut workspace, owner, TodoKind::Note, "Rotate the keys");
+        let sidebar = add(&mut workspace, owner, TodoKind::Todo, "Fix the sidebar");
+        let mut section = |name| workspace.add_todo_section(owner, name).unwrap();
+        let infra = section("Infrastructure");
+        let urgent = section("Urgent");
+        let someday = section("Someday");
+        for (todo, section) in [(ci, infra), (keys, infra), (sidebar, urgent)] {
+            workspace.place_todo(todo, Some(section), None).unwrap();
+        }
+        Sectioned {
+            workspace,
+            owner,
+            loose,
+            ci,
+            keys,
+            sidebar,
+            infra,
+            urgent,
+            someday,
+        }
+    }
+
+    fn right_click(pos: egui::Pos2) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+    }
+
+    /// Where the + of a heading is, given where its name is: before the ⋯
+    /// that ends its band, which runs past the column as far as there is room.
+    fn plus_of(area: egui::Rect, name: egui::Rect) -> egui::Pos2 {
+        let width = area.width().min(MAX_WIDTH);
+        let right = area.left() + ((area.width() - width) / 2.0).round() + width;
+        let end = (right + LEAD).min(SIZE.x);
+        egui::pos2(end - TRAIL - MORE * 1.5 - 4.0, name.center().y)
+    }
+
+    #[test]
+    fn sections_are_headings_with_their_items_under_them_and_fold_away() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut it = sectioned();
+        let owner = it.owner;
+        let mut list = TodoList::default();
+        draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let (_, output, _) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let down = [
+            "Add a todo or a note…",
+            "Loose",
+            "INFRASTRUCTURE",
+            "Move CI",
+            "Rotate the keys",
+            "URGENT",
+            "Fix the sidebar",
+            "SOMEDAY",
+            "Drop a todo here",
+            "Add section",
+        ]
+        .map(|label| rect(&output, label));
+        assert!(
+            down.windows(2)
+                .all(|pair| pair[0].bottom() <= pair[1].top()),
+            "{down:?}"
+        );
+        // Items line up under the names of their headings, which count them.
+        assert!((down[2].left() - down[3].left()).abs() < 0.5);
+        let counts = texts(&output)
+            .into_iter()
+            .filter(|(text, _)| text.parse::<usize>().is_ok())
+            .map(|(text, count)| {
+                let heading = down
+                    .iter()
+                    .find(|name| name.y_range().contains(count.center().y));
+                assert!(heading.is_some_and(|name| count.left() > name.right()));
+                text
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(counts, ["2", "1", "0"]);
+
+        // A click folds a section in this window, and another unfolds it.
+        let heading = down[2].center();
+        draw(&ctx, &mut list, &it.workspace, owner, SIZE, click(heading));
+        let (_, output, action) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        assert!(action.is_none());
+        assert_eq!(folded_sections(&ctx), [it.infra].into());
+        for hidden in ["Move CI", "Rotate the keys"] {
+            assert!(text_rect(&output, hidden).is_none(), "{hidden}");
+        }
+        assert!(rect(&output, "URGENT").top() < down[4].top());
+        assert!(text_rect(&output, "Fix the sidebar").is_some());
+        let heading = rect(&output, "INFRASTRUCTURE").center();
+        draw(&ctx, &mut list, &it.workspace, owner, SIZE, click(heading));
+        let (_, output, _) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        assert!(folded_sections(&ctx).is_empty());
+        assert!(text_rect(&output, "Move CI").is_some());
+
+        // A finished todo leaves its heading for the finished ones, and is
+        // back under it when it is to do again.
+        it.workspace.complete_todo(it.ci, true).unwrap();
+        draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let (_, output, _) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        assert!(text_rect(&output, "Move CI").is_none());
+        let done = rect(&output, "DONE");
+        assert!(done.top() > rect(&output, "Add section").bottom());
+        draw(
+            &ctx,
+            &mut list,
+            &it.workspace,
+            owner,
+            SIZE,
+            click(done.center()),
+        );
+        let (_, output, _) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        assert!(rect(&output, "Move CI").top() > done.bottom());
+
+        // A section this list does not have files nothing: the item shows with the rest.
+        it.workspace
+            .todo_sections
+            .retain(|section| section.id != it.urgent);
+        draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let (_, output, _) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        assert!(text_rect(&output, "URGENT").is_none());
+        let stray = rect(&output, "Fix the sidebar");
+        assert!(stray.top() < rect(&output, "INFRASTRUCTURE").top());
+    }
+
+    /// Whether something is marked as where a held item or section would go:
+    /// a line between rows, or an outline around a heading.
+    fn marks(output: &egui::FullOutput) -> (bool, bool) {
+        let accent = |width| egui::Stroke::new(width, theme::accent());
+        let line = output.shapes.iter().any(
+            |shape| matches!(shape.shape, egui::Shape::LineSegment { stroke, .. } if stroke == accent(2.0)),
+        );
+        let around = accent(reorder::TARGET_OUTLINE);
+        let outline = output
+            .shapes
+            .iter()
+            .any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.stroke == around));
+        (line, outline)
+    }
+
+    /// Drags what is at one place to another, slowly enough to see where it
+    /// would go on the way. Returns that, and what letting go asks for.
+    fn drag(
+        ctx: &egui::Context,
+        list: &mut TodoList,
+        workspace: &Workspace,
+        owner: TodoOwner,
+        start: egui::Pos2,
+        end: egui::Pos2,
+    ) -> ((bool, bool), Option<Action>) {
+        let mut frame = |events| draw(ctx, list, workspace, owner, SIZE, events);
+        frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+        frame(vec![egui::Event::PointerMoved(
+            start + egui::vec2(0.0, 10.0),
+        )]);
+        let (_, output, action) = frame(vec![egui::Event::PointerMoved(end)]);
+        assert!(action.is_none(), "Nothing moves before it is let go");
+        let marks = marks(&output);
+        let (_, _, action) = frame(vec![button(end, false)]);
+        let (_, output, after) = frame(vec![]);
+        assert!(after.is_none() && self::marks(&output) == (false, false));
+        (marks, action)
+    }
+
+    #[test]
+    fn dragging_an_item_files_it_under_the_section_it_is_dropped_in() {
+        let it = sectioned();
+        let (line, outline) = ((true, false), (false, true));
+        let above = egui::vec2(0.0, -6.0);
+        let below = egui::vec2(0.0, 6.0);
+        let none = egui::Vec2::ZERO;
+        let place = |todo, section, before| Some(Action::Place(todo, section, before));
+        for (from, onto, offset, mark, expected) in [
+            // On a heading, under that section after what it has.
+            (
+                "Loose",
+                "INFRASTRUCTURE",
+                none,
+                outline,
+                place(it.loose, Some(it.infra), None),
+            ),
+            // Among a section's items, at that place.
+            (
+                "Loose",
+                "Rotate the keys",
+                above,
+                line,
+                place(it.loose, Some(it.infra), Some(it.keys)),
+            ),
+            (
+                "Loose",
+                "Rotate the keys",
+                below,
+                line,
+                place(it.loose, Some(it.infra), None),
+            ),
+            (
+                "Fix the sidebar",
+                "Move CI",
+                above,
+                line,
+                place(it.sidebar, Some(it.infra), Some(it.ci)),
+            ),
+            // A section with nothing in it has a line to drop on.
+            (
+                "Loose",
+                "Drop a todo here",
+                none,
+                outline,
+                place(it.loose, Some(it.someday), None),
+            ),
+            (
+                "Loose",
+                "SOMEDAY",
+                none,
+                outline,
+                place(it.loose, Some(it.someday), None),
+            ),
+            // Above the first heading, out of every section.
+            (
+                "Move CI",
+                "Loose",
+                above,
+                line,
+                place(it.ci, None, Some(it.loose)),
+            ),
+            ("Move CI", "Loose", below, line, place(it.ci, None, None)),
+            // Within its section an item only changes place.
+            (
+                "Rotate the keys",
+                "Move CI",
+                above,
+                line,
+                Some(Action::Move(it.keys, Some(it.ci))),
+            ),
+            (
+                "Move CI",
+                "Rotate the keys",
+                below,
+                line,
+                Some(Action::Move(it.ci, None)),
+            ),
+            // Where it is already, it stays.
+            ("Move CI", "INFRASTRUCTURE", none, outline, None),
+            ("Fix the sidebar", "URGENT", none, outline, None),
+            ("Move CI", "Rotate the keys", above, line, None),
+        ] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut list = TodoList::default();
+            draw(&ctx, &mut list, &it.workspace, it.owner, SIZE, vec![]);
+            let (_, output, _) = draw(&ctx, &mut list, &it.workspace, it.owner, SIZE, vec![]);
+            let start = rect(&output, from).center();
+            let end = rect(&output, onto).center() + offset;
+            let (shown, action) = drag(&ctx, &mut list, &it.workspace, it.owner, start, end);
+            assert_eq!(shown, mark, "{from} onto {onto}");
+            assert_eq!(action, expected, "{from} onto {onto}");
+            assert!(list.editing.is_none() && folded_sections(&ctx).is_empty());
+            // What is asked for is something the list can do.
+            let mut moved = it.workspace.clone();
+            match expected {
+                Some(Action::Place(id, section, before)) => {
+                    moved.place_todo(id, section, before).unwrap();
+                }
+                Some(Action::Move(id, before)) => moved.move_todo(id, before).unwrap(),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn an_item_goes_under_a_folded_section_and_out_of_sections_on_a_list_with_none_out() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut it = sectioned();
+        let owner = it.owner;
+        let mut list = TodoList::default();
+        set_folded_sections(&ctx, [it.infra].into());
+        draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let (_, output, _) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let start = rect(&output, "Loose").center();
+        // On a folded heading, or under it where its items would be.
+        for offset in [0.0, 14.0] {
+            let end = rect(&output, "INFRASTRUCTURE").center() + egui::vec2(0.0, offset);
+            let (shown, action) = drag(&ctx, &mut list, &it.workspace, owner, start, end);
+            assert_eq!(shown, (false, true));
+            assert_eq!(action, Some(Action::Place(it.loose, Some(it.infra), None)));
+            assert_eq!(folded_sections(&ctx), [it.infra].into(), "It stays folded");
+        }
+
+        // With nothing out of the sections, the line to add an item is where
+        // one is dropped to take it out of them.
+        it.workspace
+            .place_todo(it.loose, Some(it.urgent), None)
+            .unwrap();
+        set_folded_sections(&ctx, Default::default());
+        draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let (_, output, _) = draw(&ctx, &mut list, &it.workspace, owner, SIZE, vec![]);
+        let start = rect(&output, "Move CI").center();
+        let end = rect(&output, "Add a todo or a note…").center();
+        let (shown, action) = drag(&ctx, &mut list, &it.workspace, owner, start, end);
+        assert_eq!(shown, (true, false));
+        assert_eq!(action, Some(Action::Place(it.ci, None, None)));
+    }
+
+    #[test]
+    fn dragging_a_heading_moves_its_section_among_the_others() {
+        let it = sectioned();
+        let above = egui::vec2(0.0, -8.0);
+        let below = egui::vec2(0.0, 8.0);
+        let none = egui::Vec2::ZERO;
+        for (from, onto, offset, expected) in [
+            (
+                "URGENT",
+                "INFRASTRUCTURE",
+                above,
+                Some((it.urgent, Some(it.infra))),
+            ),
+            (
+                "SOMEDAY",
+                "Move CI",
+                none,
+                Some((it.someday, Some(it.infra))),
+            ),
+            // Past the middle of a section is after it.
+            (
+                "INFRASTRUCTURE",
+                "Fix the sidebar",
+                below,
+                Some((it.infra, Some(it.someday))),
+            ),
+            (
+                "INFRASTRUCTURE",
+                "Drop a todo here",
+                below * 4.0,
+                Some((it.infra, None)),
+            ),
+            ("URGENT", "Add section", none, Some((it.urgent, None))),
+            // Let go beside where it was, it stays.
+            ("URGENT", "Rotate the keys", below, None),
+            ("URGENT", "SOMEDAY", above, None),
+            ("SOMEDAY", "Add section", none, None),
+        ] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut list = TodoList::default();
+            draw(&ctx, &mut list, &it.workspace, it.owner, SIZE, vec![]);
+            let (_, output, _) = draw(&ctx, &mut list, &it.workspace, it.owner, SIZE, vec![]);
+            let start = rect(&output, from).center();
+            let end = rect(&output, onto).center() + offset;
+            let (shown, action) = drag(&ctx, &mut list, &it.workspace, it.owner, start, end);
+            assert_eq!(shown, (true, false), "{from} onto {onto}");
+            let expected = expected.map(|(id, before)| Action::MoveSection(id, before));
+            assert_eq!(action, expected, "{from} onto {onto}");
+            assert!(
+                folded_sections(&ctx).is_empty(),
+                "Dragging does not fold it"
+            );
+            if let Some(Action::MoveSection(id, before)) = expected {
+                it.workspace.clone().move_todo_section(id, before).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_section_is_added_named_and_deleted_from_the_list() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let it = sectioned();
+        let mut list = TodoList::default();
+        let frame = |list: &mut TodoList, events| {
+            let (area, output, action) = draw(&ctx, list, &it.workspace, it.owner, SIZE, events);
+            (area, output, action)
+        };
+        let typed = |text: &str| vec![egui::Event::Text(text.into())];
+        frame(&mut list, vec![]);
+        let (_, output, _) = frame(&mut list, vec![]);
+        let add_section = rect(&output, "Add section").center();
+
+        // The line under the last section becomes a heading to name.
+        frame(&mut list, click(add_section));
+        frame(&mut list, vec![]);
+        let (_, output, _) = frame(&mut list, vec![]);
+        assert!(text_rect(&output, "Add section").is_none());
+        let field = rect(&output, "Section name");
+        assert!(field.top() > rect(&output, "Drop a todo here").bottom());
+        // Enter with no name gives it up, and so does Escape with one.
+        let (_, _, action) = frame(&mut list, key(egui::Key::Enter));
+        assert!(action.is_none() && list.naming.is_none());
+        frame(&mut list, vec![]);
+        frame(&mut list, click(add_section));
+        frame(&mut list, vec![]);
+        frame(&mut list, typed("  Later "));
+        assert_eq!(list.naming.as_ref().unwrap().name, "  Later ");
+        let (_, _, action) = frame(&mut list, key(egui::Key::Escape));
+        assert!(action.is_none() && list.naming.is_none());
+        frame(&mut list, vec![]);
+        frame(&mut list, click(add_section));
+        frame(&mut list, vec![]);
+        frame(&mut list, typed("  Later "));
+        let (_, _, action) = frame(&mut list, key(egui::Key::Enter));
+        assert_eq!(action, Some(Action::AddSection("Later".into())));
+        // The name stays until it is saved, so a refused one can be changed.
+        assert!(list.naming.is_some());
+        // Clicking somewhere else keeps the name too.
+        let (_, output, _) = frame(&mut list, vec![]);
+        let elsewhere = rect(&output, "Loose").right_center() + egui::vec2(200.0, 0.0);
+        frame(&mut list, click(elsewhere));
+        let (_, _, action) = frame(&mut list, vec![]);
+        assert_eq!(action, Some(Action::AddSection("Later".into())));
+        list.naming = None;
+
+        // A heading's menu renames its section, in the heading itself.
+        let (_, output, _) = frame(&mut list, vec![]);
+        let heading = rect(&output, "INFRASTRUCTURE").center();
+        let choose = |list: &mut TodoList, item: &str| {
+            let (_, output, _) = draw(&ctx, list, &it.workspace, it.owner, SIZE, vec![]);
+            let heading = rect(&output, "INFRASTRUCTURE").center();
+            draw(
+                &ctx,
+                list,
+                &it.workspace,
+                it.owner,
+                SIZE,
+                right_click(heading),
+            );
+            let (_, output, _) = draw(&ctx, list, &it.workspace, it.owner, SIZE, vec![]);
+            let item = rect(&output, item).center();
+            draw(&ctx, list, &it.workspace, it.owner, SIZE, click(item)).2
+        };
+        assert!(choose(&mut list, "Rename…").is_none());
+        frame(&mut list, vec![]);
+        let (_, output, _) = frame(&mut list, vec![]);
+        assert!(text_rect(&output, "INFRASTRUCTURE").is_none());
+        assert!(rect(&output, "Infrastructure").center().distance(heading) < 40.0);
+        // Entered as it was, nothing is saved.
+        let (_, _, action) = frame(&mut list, key(egui::Key::Enter));
+        assert!(action.is_none() && list.naming.is_none());
+        choose(&mut list, "Rename…");
+        frame(&mut list, vec![]);
+        frame(&mut list, vec![]);
+        // The old name is selected, so typing replaces it.
+        frame(&mut list, typed("Infra"));
+        let (_, _, action) = frame(&mut list, key(egui::Key::Enter));
+        assert_eq!(
+            action,
+            Some(Action::RenameSection(it.infra, "Infra".into()))
+        );
+        list.naming = None;
+
+        // Deleting is asked for at once: what is filed there is kept.
+        let action = choose(&mut list, "Delete section");
+        assert_eq!(action, Some(Action::DeleteSection(it.infra)));
+
+        // A section another window deleted takes the name being typed with it.
+        choose(&mut list, "Rename…");
+        assert!(list.naming.is_some());
+        let mut gone = it.workspace.clone();
+        gone.delete_todo_section(it.infra).unwrap();
+        draw(&ctx, &mut list, &gone, it.owner, SIZE, vec![]);
+        assert!(list.naming.is_none());
+    }
+
+    #[test]
+    fn a_todo_is_typed_straight_into_a_section() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let it = sectioned();
+        let mut list = TodoList::default();
+        let frame =
+            |list: &mut TodoList, events| draw(&ctx, list, &it.workspace, it.owner, SIZE, events);
+        let typed = |text: &str| vec![egui::Event::Text(text.into())];
+        set_folded_sections(&ctx, [it.infra].into());
+        frame(&mut list, vec![]);
+        let (area, output, _) = frame(&mut list, vec![]);
+        let plus = plus_of(area, rect(&output, "INFRASTRUCTURE"));
+        // The + of a folded section unfolds it, with a line to type at its end.
+        frame(&mut list, click(plus));
+        frame(&mut list, vec![]);
+        let (_, output, _) = frame(&mut list, vec![]);
+        assert!(folded_sections(&ctx).is_empty());
+        let line = rect(&output, "Add a todo to Infrastructure…");
+        assert!(line.top() > rect(&output, "Rotate the keys").bottom());
+        assert!(line.bottom() < rect(&output, "URGENT").top());
+        // Enter with nothing typed adds nothing.
+        let (_, _, action) = frame(&mut list, key(egui::Key::Enter));
+        assert!(action.is_none() && list.adding.is_some());
+        frame(&mut list, typed(" Pin the toolchain "));
+        let (_, _, action) = frame(&mut list, key(egui::Key::Enter));
+        let added = Some(Action::AddTo(it.infra, "Pin the toolchain".into()));
+        assert_eq!(action, added);
+        // What was typed is cleared by whoever saves it, and Escape puts the line away.
+        assert_eq!(list.adding.as_ref().unwrap().title, " Pin the toolchain ");
+        let (_, _, action) = frame(&mut list, key(egui::Key::Escape));
+        assert!(action.is_none() && list.adding.is_none());
+
+        // In a section with nothing in it, the line takes the place of the one to drop on.
+        let (area, output, _) = frame(&mut list, vec![]);
+        frame(&mut list, click(plus_of(area, rect(&output, "SOMEDAY"))));
+        frame(&mut list, vec![]);
+        let (_, output, _) = frame(&mut list, vec![]);
+        assert!(text_rect(&output, "Drop a todo here").is_none());
+        assert!(text_rect(&output, "Add a todo to Someday…").is_some());
+        // Left empty for somewhere else, it goes away.
+        let elsewhere = rect(&output, "Loose").right_center() + egui::vec2(200.0, 0.0);
+        frame(&mut list, click(elsewhere));
+        frame(&mut list, vec![]);
+        assert!(list.adding.is_none());
+    }
+
+    #[test]
+    fn an_items_menu_moves_it_to_another_section() {
+        let it = sectioned();
+        let sections = it.workspace.todo_sections(it.owner).collect::<Vec<_>>();
+        let show = |ctx: &egui::Context,
+                    todo: &Todo,
+                    sections: &[&TodoSection],
+                    events: Vec<egui::Event>| {
+            let offers = Offers {
+                start: false,
+                targets: &[],
+                sections,
+            };
+            let (mut action, mut choice) = (None, None);
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default()
+                        .show(ui, |ui| menu(ui, todo, offers, &mut action, &mut choice));
+                },
+            );
+            output.textures_delta.clear();
+            (output, action)
+        };
+        let todo = |id| {
+            it.workspace
+                .todos
+                .iter()
+                .find(|todo| todo.id == id)
+                .unwrap()
+        };
+        // A list with no sections has nowhere to move an item to.
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        show(&ctx, todo(it.ci), &[], vec![]);
+        let (output, _) = show(&ctx, todo(it.ci), &[], vec![]);
+        assert!(text_rect(&output, "Move to section").is_none());
+
+        let names = ["No section", "Infrastructure", "Urgent", "Someday"];
+        for (id, name, expected) in [
+            (it.ci, 0, Some(Action::Place(it.ci, None, None))),
+            // Where it is already.
+            (it.ci, 1, None),
+            (it.ci, 2, Some(Action::Place(it.ci, Some(it.urgent), None))),
+            (it.ci, 3, Some(Action::Place(it.ci, Some(it.someday), None))),
+            (it.loose, 0, None),
+            (
+                it.loose,
+                3,
+                Some(Action::Place(it.loose, Some(it.someday), None)),
+            ),
+        ] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            show(&ctx, todo(id), &sections, vec![]);
+            let (output, _) = show(&ctx, todo(id), &sections, vec![]);
+            let submenu = rect(&output, "Move to section").center();
+            show(&ctx, todo(id), &sections, click(submenu));
+            show(&ctx, todo(id), &sections, vec![]);
+            let (output, _) = show(&ctx, todo(id), &sections, vec![]);
+            let places = names.map(|name| rect(&output, name));
+            assert!(
+                places
+                    .windows(2)
+                    .all(|pair| pair[0].bottom() <= pair[1].top())
+            );
+            let (_, action) = show(&ctx, todo(id), &sections, click(places[name].center()));
+            assert_eq!(action, expected, "{}", names[name]);
+        }
+    }
+
+    #[test]
+    fn a_heading_is_a_band_and_an_item_is_filled_in_only_under_the_pointer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut it = sectioned();
+        let finished = add(&mut it.workspace, it.owner, TodoKind::Todo, "Read the code");
+        it.workspace.complete_todo(finished, true).unwrap();
+        let mut list = TodoList::default();
+        let mut frame = |events| draw(&ctx, &mut list, &it.workspace, it.owner, SIZE, events).1;
+        // Whether something is drawn on a background of this colour.
+        let on = |output: &egui::FullOutput, fill: egui::Color32, label: &str| {
+            let words = rect(output, label);
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(band)
+                    if band.fill == fill && band.rect.contains_rect(words))
+            })
+        };
+        frame(vec![]);
+        let output = frame(vec![]);
+        for heading in ["INFRASTRUCTURE", "URGENT", "SOMEDAY", "DONE"] {
+            assert!(on(&output, theme::hover(), heading), "{heading}");
+        }
+        for item in ["Loose", "Move CI", "Add section", "Drop a todo here"] {
+            for fill in [theme::hover(), theme::edge(), theme::surface()] {
+                assert!(!on(&output, fill, item), "{item}");
+            }
+        }
+        // Under the pointer a band is lighter, and an item has a fainter one.
+        for (label, fill) in [
+            ("URGENT", theme::edge()),
+            ("DONE", theme::edge()),
+            ("Move CI", theme::surface()),
+        ] {
+            frame(vec![egui::Event::PointerMoved(
+                rect(&output, label).center(),
+            )]);
+            let output = frame(vec![]);
+            assert!(on(&output, fill, label), "{label}");
+            assert!(
+                on(&output, theme::hover(), "SOMEDAY"),
+                "The others stay as they were"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rows_grip_and_menu_show_only_under_the_pointer() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let it = sectioned();
+        let mut list = TodoList::default();
+        let mut frame = |events| draw(&ctx, &mut list, &it.workspace, it.owner, SIZE, events).1;
+        // The dots a grip and a ⋯ are made of.
+        let dots = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Circle(dot) if dot.radius == 1.2 => Some(dot.center),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(vec![]);
+        let output = frame(vec![]);
+        assert!(
+            dots(&output).is_empty(),
+            "A list at rest shows its words alone"
+        );
+        for label in ["Move CI", "INFRASTRUCTURE"] {
+            let words = rect(&output, label);
+            frame(vec![egui::Event::PointerMoved(words.center())]);
+            let shown = dots(&frame(vec![]));
+            // The six of a grip ahead of the row, and the three of a ⋯ at its end.
+            assert_eq!(shown.len(), 9, "{label}: {shown:?}");
+            assert!(
+                shown
+                    .iter()
+                    .all(|dot| (dot.y - words.center().y).abs() < 12.0),
+                "{label}: {shown:?}"
+            );
+            assert_eq!(shown.iter().filter(|dot| dot.x < words.left()).count(), 6);
+            assert_eq!(shown.iter().filter(|dot| dot.x > words.right()).count(), 3);
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_button_of_the_line_for_a_new_item_finds_it_there() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let (workspace, owner) = fixture();
+        let mut list = TodoList::default();
+        let mut frame = |events| draw(&ctx, &mut list, &workspace, owner, SIZE, events).1;
+        frame(vec![]);
+        let output = frame(vec![]);
+        frame(click(rect(&output, "Add a todo or a note…").center()));
+        let output = frame(vec![]);
+        // A click on one of its buttons takes the keyboard from the line. The
+        // buttons are still drawn for the click to land on, as the one for
+        // images needs with nothing typed.
+        let add_note = rect(&output, "Add note").center();
+        let output = frame(click(add_note));
+        assert!(text_rect(&output, "Add note").is_some());
+        // After it, with nothing typed, the line is at rest again.
+        let output = frame(vec![]);
+        assert!(text_rect(&output, "Add note").is_none());
+        assert!(text_rect(&output, "Add a todo or a note…").is_some());
     }
 }

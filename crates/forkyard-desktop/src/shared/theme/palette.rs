@@ -76,6 +76,8 @@ pub struct Palette {
     pub live: Color32,
     /// An agent is waiting for you.
     pub wait: Color32,
+    /// A stopped agent whose last turn you've read.
+    pub lounge: Color32,
     pub red: Color32,
     /// A stopped session with something new for you.
     pub orange: Color32,
@@ -109,6 +111,7 @@ pub const NIGHT: Palette = Palette {
     ink: hex(0x1a1b1e),
     live: hex(0x66dab2),
     wait: hex(0xffca50),
+    lounge: hex(0x69afff),
     red: hex(0xff8c83),
     orange: hex(0xf7965a),
     violet: hex(0xbea8ff),
@@ -136,6 +139,7 @@ pub const DAY: Palette = Palette {
     ink: hex(0x16191b),
     live: hex(0x147254),
     wait: hex(0x986100),
+    lounge: hex(0x1b63be),
     red: hex(0xbd443b),
     orange: hex(0xb4551f),
     violet: hex(0x6a4fc0),
@@ -170,7 +174,7 @@ macro_rules! colors {
 
 colors!(
     canvas, sidebar, surface, raised, inset, chat, hover, fine, edge, title, body, subtle, dim,
-    faint, accent, select, yellow, ink, live, wait, red, orange, violet, tile,
+    faint, accent, select, yellow, ink, live, wait, lounge, red, orange, violet, tile,
 );
 
 #[cfg(test)]
@@ -213,6 +217,7 @@ mod tests {
                     ("dim", p.dim, 4.0),
                     ("live", p.live, 4.0),
                     ("wait", p.wait, 4.0),
+                    ("lounge", p.lounge, 4.0),
                     ("red", p.red, 4.0),
                 ] {
                     let ratio = contrast(color, background);

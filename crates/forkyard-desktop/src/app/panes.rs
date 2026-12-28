@@ -215,20 +215,19 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
                                         } else {
                                             0
                                         };
-                                        let label = if pending > 0 {
-                                            format!("Questions ({pending})")
-                                        } else if key == "todos" {
-                                            crate::todo::tab_label(
+                                        let count = if key == "todos" {
+                                            crate::todo::open_count(
                                                 &self.controller.workspace,
                                                 forkyard_core::TodoOwner::Session(pane.session),
                                             )
                                         } else {
-                                            title.into()
+                                            pending
                                         };
                                         let (response, _) = session_tab(
                                             ui,
                                             key,
-                                            &label,
+                                            title,
+                                            count,
                                             pane.view == key,
                                             false,
                                             pending > 0,
@@ -244,6 +243,7 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
                                             ui,
                                             "legacy_terminal",
                                             "Terminal",
+                                            0,
                                             pane.view == "terminal" && pane.terminal.is_none(),
                                             true,
                                             false,
@@ -271,7 +271,7 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
                                         let selected = pane.view == "terminal"
                                             && pane.terminal == Some(tab.id);
                                         let (response, close) = session_tab(
-                                            ui, tab.id, &tab.title, selected, true, false,
+                                            ui, tab.id, &tab.title, 0, selected, true, false,
                                         );
                                         // A project command still going in this tab.
                                         let response = if tab.command.is_some()
@@ -449,6 +449,8 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
 /// The height of a row of tabs, and the room between two of them.
 const TABS: f32 = 48.0;
 pub(crate) const TAB_GAP: f32 = 28.0;
+/// The room between a tab's name and the count that follows it.
+const COUNT_GAP: f32 = 6.0;
 
 /// The row of tabs over a session or a project's page, with a rule under it.
 /// `contents` are laid out left to right.
@@ -483,10 +485,13 @@ pub(crate) fn tab_strip(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui))
     );
 }
 
+/// One tab of a row of tabs. `count` is how many of something it holds,
+/// which follows its name, more quietly, when there are any.
 pub(crate) fn session_tab(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     label: &str,
+    count: usize,
     selected: bool,
     closable: bool,
     attention: bool,
@@ -508,7 +513,22 @@ pub(crate) fn session_tab(
             },
         );
         let galley = ui.painter().layout_no_wrap(label.into(), font, color);
-        let width = galley.size().x + if closable { 22.0 } else { 0.0 };
+        // What needs the user is counted in the colour that says so.
+        let counted = (count > 0).then(|| {
+            let color = if attention {
+                theme::wait()
+            } else {
+                theme::dim()
+            };
+            let font = theme::font(14.0, theme::Weight::Medium);
+            ui.painter().layout_no_wrap(count.to_string(), font, color)
+        });
+        let name_width = galley.size().x;
+        let width = name_width
+            + counted
+                .as_ref()
+                .map_or(0.0, |count| COUNT_GAP + count.size().x)
+            + if closable { 22.0 } else { 0.0 };
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TABS), egui::Sense::hover());
         let mut select_rect = rect;
         if closable {
@@ -520,8 +540,12 @@ pub(crate) fn session_tab(
             ui.scope_id().with("select"),
             egui::Sense::click(),
         );
+        let spoken = match count {
+            0 => label.to_owned(),
+            count => format!("{label} ({count})"),
+        };
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), selected, label)
+            egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), selected, &spoken)
         });
         let color = if response.hovered() && !selected && !attention {
             theme::title()
@@ -530,7 +554,7 @@ pub(crate) fn session_tab(
         };
         if selected {
             ui.painter().hline(
-                rect.left()..=rect.left() + galley.size().x,
+                rect.left()..=rect.left() + name_width,
                 rect.bottom() - 1.0,
                 egui::Stroke::new(2.0, theme::yellow()),
             );
@@ -540,6 +564,13 @@ pub(crate) fn session_tab(
             galley,
             color,
         );
+        if let Some(count) = counted {
+            let at = egui::pos2(
+                rect.left() + name_width + COUNT_GAP,
+                rect.center().y - count.size().y / 2.0,
+            );
+            ui.painter().galley(at, count, theme::dim());
+        }
         let close = if closable {
             let close_rect = egui::Rect::from_center_size(
                 egui::pos2(rect.right() - 9.0, rect.center().y),
@@ -640,6 +671,8 @@ pub enum WorkspaceView {
     Project,
     Dashboard,
     Git,
+    Extension(super::extensions::Builtin),
+    WorkflowRun(uuid::Uuid),
 }
 
 fn read_workspace_view<'de, D: serde::Deserializer<'de>>(
@@ -677,6 +710,9 @@ pub struct PaneLayouts {
     pub project_filter: ProjectFilter,
     #[serde(default)]
     pub git_project_filter: ProjectFilter,
+    /// The sections of todo lists that are folded in this window.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub folded_todo_sections: std::collections::BTreeSet<uuid::Uuid>,
 }
 
 impl PaneLayouts {
@@ -1248,6 +1284,18 @@ mod tests {
                 }
             })
         };
+        // A tab's name with a count just after it. Returns where the name is.
+        let counted = |output: &egui::FullOutput, name: &str, count: &str| {
+            let name = label(output, name)?;
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == count => {
+                    let at = text.pos + text.galley.size() * 0.5;
+                    let after = at.x - name.x;
+                    ((at.y - name.y).abs() < 4.0 && after > 0.0 && after < 80.0).then_some(name)
+                }
+                _ => None,
+            })
+        };
         let click = |pos| {
             vec![
                 egui::Event::PointerMoved(pos),
@@ -1269,7 +1317,8 @@ mod tests {
             draw(&mut layouts, &mut controller, vec![]);
         }
         let output = draw(&mut layouts, &mut controller, vec![]);
-        let questions = label(&output, "Questions (1)").expect("Session question count on button");
+        let questions =
+            counted(&output, "Questions", "1").expect("Session question count on its tab");
         assert!(
             !controller.runtime.shells.contains_key(&session),
             "Hidden Terminal must not start a shell"
@@ -1327,9 +1376,10 @@ mod tests {
             draw(&mut layouts, &mut controller, vec![]);
         }
         let output = draw(&mut layouts, &mut controller, vec![]);
+        assert!(counted(&output, "Questions", "1").is_some());
         let labels = [
             "Agent",
-            "Questions (1)",
+            "Questions",
             "Changes",
             "Todos",
             "Terminal 1",
@@ -1368,7 +1418,7 @@ mod tests {
             click(label(&output, "×").unwrap()),
         );
         let output = draw(&mut layouts, &mut controller, vec![]);
-        for name in ["Agent", "Questions (1)", "Changes", "Todos"] {
+        for name in ["Agent", "Questions", "Changes", "Todos"] {
             assert!(label(&output, name).is_some());
         }
         assert!(label(&output, "×").is_none());
@@ -1389,7 +1439,7 @@ mod tests {
                 .unwrap();
         }
         let output = draw(&mut layouts, &mut controller, vec![]);
-        let todos = label(&output, "Todos (1)").expect("Open todo count on the tab");
+        let todos = counted(&output, "Todos", "1").expect("Open todo count on the tab");
         draw(&mut layouts, &mut controller, click(todos));
         assert_eq!(visible_views(&layouts.sessions[&session]), vec!["todos"]);
         let output = draw(&mut layouts, &mut controller, vec![]);
@@ -1399,9 +1449,8 @@ mod tests {
         layouts.close_session(session);
         layouts.open(project, session, "terminal");
         let output = draw(&mut layouts, &mut controller, vec![]);
-        assert!(label(&output, "Questions (1)").is_none());
         assert!(label(&output, "Questions").is_none());
-        assert!(label(&output, "Todos (1)").is_none());
+        assert!(label(&output, "Todos").is_none());
         control
             .stop
             .store(true, std::sync::atomic::Ordering::Release);
@@ -1466,8 +1515,15 @@ mod tests {
         assert_eq!(legacy.view, WorkspaceView::Dashboard);
         restored.view = WorkspaceView::Git;
         let git: PaneLayouts =
-            serde_json::from_value(serde_json::to_value(restored).unwrap()).unwrap();
+            serde_json::from_value(serde_json::to_value(&restored).unwrap()).unwrap();
         assert_eq!(git.view, WorkspaceView::Git);
+        let extension = WorkspaceView::Extension(crate::app::extensions::Builtin::ProjectOverview);
+        restored.view = extension;
+        let reopened: PaneLayouts =
+            serde_json::from_value(serde_json::to_value(restored).unwrap()).unwrap();
+        assert_eq!(reopened.view, extension);
+        assert_eq!(reopened.selected_project, Some(project));
+        assert_eq!(visible_views(&reopened.sessions[&session]), vec!["agent"]);
     }
     #[test]
     fn closing_a_session_removes_all_its_split_panes_and_keeps_other_sessions() {

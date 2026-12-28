@@ -28,11 +28,16 @@ pub struct Gallery {
     hint: bool,
     /// The sample dashboard in place of the sidebars.
     dashboard: bool,
+    extensions: crate::app::extensions::Host,
 }
 
 impl Gallery {
     pub fn new(compare: bool) -> Self {
         let mut workspace = sample_workspace();
+        add_sample_run(&mut workspace);
+        // Show several providers in the extension's distribution chart.
+        workspace.sessions[1].provider = Provider::Claude;
+        workspace.sessions[2].provider = Provider::Claude;
         let manager = workspace
             .create_session(
                 workspace.projects[0].id,
@@ -48,6 +53,7 @@ impl Gallery {
             width: Some(280.0),
             hint: false,
             dashboard: false,
+            extensions: Default::default(),
             layouts: PaneLayouts::default(),
             selected_project: Some(workspace.projects[0].id),
             active: Some(workspace.sessions[2].id),
@@ -83,6 +89,14 @@ impl Gallery {
                         if ui.button("Sample dashboard").clicked() {
                             self.compare = true;
                             self.dashboard = true;
+                            self.layouts.view = WorkspaceView::Dashboard;
+                        }
+                        if ui.button("Sample overview").clicked() {
+                            self.compare = true;
+                            self.dashboard = true;
+                            self.layouts.view = WorkspaceView::Extension(
+                                crate::app::extensions::Builtin::ProjectOverview,
+                            );
                         }
                         ui.separator();
                         for choice in Style::ALL {
@@ -105,7 +119,12 @@ impl Gallery {
                 )
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        theme::badge(ui, "Sample dashboard", theme::wait());
+                        let title = match self.layouts.view {
+                            WorkspaceView::WorkflowRun(_) => "Sample · Workflow run".into(),
+                            WorkspaceView::Extension(id) => format!("Sample · {}", id.title()),
+                            _ => "Sample dashboard".to_owned(),
+                        };
+                        theme::badge(ui, &title, theme::wait());
                         if ui.button("Open workspace").clicked() {
                             self.compare = false;
                         }
@@ -116,7 +135,12 @@ impl Gallery {
                     });
                 });
             // The sidebar beside it, as in the app, so the page reads as a whole.
-            self.layouts.view = WorkspaceView::Dashboard;
+            if !matches!(
+                self.layouts.view,
+                WorkspaceView::Extension(_) | WorkspaceView::WorkflowRun(_)
+            ) {
+                self.layouts.view = WorkspaceView::Dashboard;
+            }
             let model = Model::new(
                 &self.workspace,
                 &self.layouts,
@@ -135,7 +159,20 @@ impl Gallery {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(theme::canvas()))
                 .show(ui, |ui| {
-                    crate::app::dashboard::sample(ui, &self.workspace, activity);
+                    if let WorkspaceView::WorkflowRun(id) = self.layouts.view {
+                        self.extensions.sample_run(ui, id, &self.workspace);
+                    } else if let WorkspaceView::Extension(id) = self.layouts.view {
+                        // Sample actions must never touch the live workspace.
+                        self.extensions.show_sample(
+                            ui,
+                            id,
+                            &self.workspace,
+                            &mut self.selected_project,
+                            activity,
+                        );
+                    } else {
+                        crate::app::dashboard::sample(ui, &self.workspace, activity);
+                    }
                 });
             if let Some(event) = event {
                 self.apply(event);
@@ -268,6 +305,13 @@ impl Gallery {
         self.hint = false;
         match event {
             Event::Navigate(Action::Dashboard) => self.layouts.view = WorkspaceView::Dashboard,
+            Event::Navigate(Action::WorkflowRun(id)) => {
+                self.layouts.view = WorkspaceView::WorkflowRun(id);
+                self.dashboard = true;
+            }
+            Event::Navigate(Action::Extension(id)) => {
+                self.layouts.view = WorkspaceView::Extension(id)
+            }
             Event::Navigate(Action::Git) => self.layouts.view = WorkspaceView::Git,
             Event::Navigate(Action::Project(id)) => {
                 self.layouts.view = WorkspaceView::Project;
@@ -332,6 +376,117 @@ pub(super) fn sample_workspace() -> Workspace {
     workspace.sessions[1].parent_session_id = Some(first);
     workspace.sessions[6].paused = true;
     workspace
+}
+
+pub(in crate::app) fn add_sample_run(w: &mut Workspace) {
+    use forkyard_core::workflow::*;
+    let project = w.projects[0].id;
+    let mut graph = Graph {
+        version: 1,
+        name: "Parallel build".into(),
+        nodes: vec![],
+        edges: vec![],
+    };
+    let mut sessions = vec![];
+    for (kind, title, text, provider, x, y) in [
+        (Kind::Start, "Brief", "", Provider::Codex, 0, 0),
+        (
+            Kind::Agent,
+            "Agent",
+            "Clarify the brief",
+            Provider::Claude,
+            1,
+            0,
+        ),
+        (
+            Kind::Agent,
+            "Implement search",
+            "Build a fast keyboard-driven search.",
+            Provider::Codex,
+            2,
+            -1,
+        ),
+        (
+            Kind::Agent,
+            "Alternative design",
+            "Implement another approach with fuzzy matching.",
+            Provider::Claude,
+            2,
+            1,
+        ),
+        (Kind::Join, "Compare results", "", Provider::Codex, 3, 0),
+        (
+            Kind::Approval,
+            "Choose a design",
+            "Which version should we keep?",
+            Provider::Codex,
+            4,
+            0,
+        ),
+    ] {
+        let id = graph.nodes.len() as u32 + 1;
+        let mut n = Node::new(id, kind, title, x * 216, y * 86);
+        n.provider = provider;
+        n.text = text.into();
+        graph.nodes.push(n);
+        if kind == Kind::Agent {
+            let sid = w
+                .create_session(project, title, text, provider, SessionRole::Worker)
+                .unwrap();
+            let s = w.session_mut(sid).unwrap();
+            s.status = if id == 3 {
+                SessionStatus::Running
+            } else {
+                SessionStatus::Idle
+            };
+            s.seen = id == 2;
+            let branch = match id {
+                2 => "clarify-search",
+                3 => "keyboard-search",
+                _ => "fuzzy-search",
+            };
+            s.worktree = Some(forkyard_core::ManagedWorktree {
+                branch: branch.into(),
+                path: std::env::temp_dir().join(branch),
+                base_commit: String::new(),
+            });
+            sessions.push((id, sid));
+        }
+    }
+    for (from, to) in [(1, 2), (2, 3), (2, 4), (3, 5), (4, 5), (5, 6)] {
+        graph
+            .connect(Edge {
+                from,
+                to,
+                no: false,
+            })
+            .unwrap();
+    }
+    let mut run = Run::new(
+        graph.clone(),
+        "Add keyboard search to the project list".into(),
+        0,
+    );
+    for (id, sid) in sessions {
+        let step = run.steps.get_mut(&id).unwrap();
+        step.current.session = Some(sid);
+        step.phase = Phase::Running;
+        if id == 2 {
+            run.finish(
+                id,
+                true,
+                "Search by name or branch. Keep the current selection when the filter clears."
+                    .into(),
+            );
+        }
+    }
+    w.workflows.push(Workflow {
+        id: uuid::Uuid::new_v4(),
+        project,
+        revision: 1,
+        graph,
+        runs: vec![run],
+    });
 }
 
 pub(super) fn activity(session: &Session) -> Activity {

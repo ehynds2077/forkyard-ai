@@ -150,6 +150,8 @@ impl CodexSession {
             }
         });
         let state = Arc::new(Mutex::new(ChatState {
+            server_pid: Some(child.id()),
+            usage: None,
             phase: ChatPhase::Starting,
             requests: vec![],
             can_steer: false,
@@ -776,6 +778,7 @@ impl Connection {
                             self.request("thread/unsubscribe", json!({"threadId":self.thread}))?;
                         }
                         self.thread = thread;
+                        self.state.lock().expect("chat state").usage = None;
                         self.retry_attach = None;
                         self.empty_rollout_since = None;
                         self.turn = None;
@@ -794,6 +797,15 @@ impl Connection {
                     self.phase(ChatPhase::Working);
                     self.emit(AgentEventKind::TurnStarted)?;
                     self.interrupt_turn()?;
+                }
+                "thread/tokenUsage/updated"
+                    if !self.thread.is_empty() && params["threadId"] == self.thread =>
+                {
+                    let usage = forkyard_agents::usage::codex_context(&params["tokenUsage"]);
+                    if usage.reported() {
+                        self.state.lock().expect("chat state").usage = Some(usage);
+                        (self.wake)();
+                    }
                 }
                 "thread/status/changed" => {
                     // Codex knows whether outstanding requests actually block
@@ -1289,6 +1301,8 @@ mod tests {
             // Any attempted prompt replay or other write will fail the test.
             wire: Wire::Connecting,
             state: Arc::new(Mutex::new(ChatState {
+                server_pid: None,
+                usage: None,
                 phase: ChatPhase::Working,
                 requests: vec![],
                 can_steer: false,
@@ -1329,6 +1343,25 @@ mod tests {
             ),
         );
         connection.handle(response)
+    }
+
+    #[test]
+    fn context_updates_only_apply_to_the_attached_thread() {
+        let (_dir, mut connection) = attaching_connection();
+        connection.thread = "active".into();
+        for (thread, expected) in [("other", None), ("active", Some(800)), ("old", Some(800))] {
+            connection.handle(json!({"method":"thread/tokenUsage/updated","params":{"threadId":thread,"tokenUsage":{"last":{"totalTokens":800}}}})).unwrap();
+            assert_eq!(
+                connection
+                    .state
+                    .lock()
+                    .unwrap()
+                    .usage
+                    .as_ref()
+                    .and_then(|usage| usage.tokens),
+                expected
+            );
+        }
     }
 
     #[test]

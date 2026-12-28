@@ -2,9 +2,12 @@ use eframe::egui;
 use forkyard_core::ProjectId;
 use std::{path::PathBuf, sync::mpsc};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
+    /// The folder of a project to add.
     Project,
+    /// The folder to make a new project's folder in.
+    Location,
     Folder(ProjectId),
 }
 
@@ -34,7 +37,10 @@ impl FolderPicker {
         self.pending = Some((target, receiver));
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let mut dialog = rfd::FileDialog::new().set_title("Choose a project folder");
+            let mut dialog = rfd::FileDialog::new().set_title(match target {
+                Target::Location => "Choose where to create the project",
+                _ => "Choose a project folder",
+            });
             if let Some(path) = initial.filter(|path| path.is_dir()) {
                 dialog = dialog.set_directory(path);
             }
@@ -56,7 +62,18 @@ impl FolderPicker {
     }
 }
 
+/// The path of a folder that exists.
 pub fn folder_path(value: &str) -> anyhow::Result<PathBuf> {
+    let path = absolute_path(value)?;
+    anyhow::ensure!(
+        path.is_dir(),
+        "This folder doesn’t exist. Check the path or choose another folder."
+    );
+    Ok(path)
+}
+
+/// A typed path, which may start with `~`. Nothing has to be there yet.
+pub fn absolute_path(value: &str) -> anyhow::Result<PathBuf> {
     let value = value.trim();
     let path = if value == "~" || value.starts_with("~/") {
         let home = dirs::home_dir().ok_or_else(|| {
@@ -69,10 +86,6 @@ pub fn folder_path(value: &str) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         path.is_absolute(),
         "Enter an absolute folder path, or use Choose folder."
-    );
-    anyhow::ensure!(
-        path.is_dir(),
-        "This folder doesn’t exist. Check the path or choose another folder."
     );
     Ok(path)
 }

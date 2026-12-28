@@ -93,6 +93,7 @@ mod tests {
             isolated: true,
             base_branch: Some("main".into()),
             parent: None,
+            todo: None,
         };
         let id = controller.create_session(request.clone()).unwrap();
         let workspace = Store::new(directory.path().join("workspace.json"))

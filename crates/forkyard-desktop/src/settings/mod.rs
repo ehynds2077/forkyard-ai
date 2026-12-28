@@ -10,11 +10,12 @@ mod worktrees;
 use crate::{session::form, shared::theme};
 use cli_versions::CliVersions;
 use eframe::egui::{self, Color32, RichText, Stroke};
-use forkyard_core::Provider;
+use forkyard_core::{AgentPreset, Provider};
 use forkyard_protocol::backend::PairingStatus;
 use forkyard_protocol::client::{Client, Rpc};
 use session_host::{Restart, SessionHost};
 use view::{ProjectTree, SidebarItem, ViewSettings};
+pub(crate) use worktrees::disk_usage::allocated_bytes;
 
 pub enum SettingsAction {
     Save,
@@ -100,6 +101,11 @@ impl SettingsPage {
 pub struct SettingsDialog {
     default_provider: Option<Provider>,
     initial_default_provider: Option<Provider>,
+    /// The saved preset new sessions start with, by name. `default_provider`
+    /// is then its agent.
+    default_preset: Option<String>,
+    initial_default_preset: Option<String>,
+    presets: Vec<AgentPreset>,
     default_worktree: bool,
     initial_default_worktree: bool,
     view: ViewSettings,
@@ -133,6 +139,9 @@ impl SettingsDialog {
         Self {
             default_provider,
             initial_default_provider: default_provider,
+            default_preset: None,
+            initial_default_preset: None,
+            presets: vec![],
             default_worktree,
             initial_default_worktree: default_worktree,
             initial_view: view.clone(),
@@ -150,6 +159,14 @@ impl SettingsDialog {
         }
     }
 
+    /// Offer the saved presets as defaults, beside the agents.
+    pub fn with_presets(mut self, presets: &[AgentPreset], default: Option<&AgentPreset>) -> Self {
+        self.presets = presets.to_vec();
+        self.default_preset = default.map(|preset| preset.name.clone());
+        self.initial_default_preset = self.default_preset.clone();
+        self
+    }
+
     fn dirty(&self) -> bool {
         SettingsPage::ALL
             .into_iter()
@@ -159,13 +176,18 @@ impl SettingsDialog {
     fn page_dirty(&self, page: SettingsPage) -> bool {
         match page {
             SettingsPage::General => {
-                self.default_provider != self.initial_default_provider
+                self.default_agent_changed()
                     || self.default_worktree != self.initial_default_worktree
             }
             SettingsPage::View => self.view != self.initial_view,
             SettingsPage::Instructions => self.instructions.dirty(),
             _ => false,
         }
+    }
+
+    fn default_agent_changed(&self) -> bool {
+        self.default_provider != self.initial_default_provider
+            || self.default_preset != self.initial_default_preset
     }
 
     pub fn save(&mut self, client: &mut Client, view: &mut ViewSettings) -> anyhow::Result<()> {
@@ -177,8 +199,12 @@ impl SettingsDialog {
         self.instructions.save(client)?;
         let worktree = (self.default_worktree != self.initial_default_worktree)
             .then_some(self.default_worktree);
-        if self.default_provider != self.initial_default_provider {
-            client.set_session_defaults(self.default_provider, worktree)
+        if self.default_agent_changed() {
+            client.set_session_defaults(
+                self.default_provider,
+                self.default_preset.as_deref(),
+                worktree,
+            )
         } else if let Some(enabled) = worktree {
             client.set_default_worktree(enabled)
         } else {
@@ -427,6 +453,11 @@ impl SettingsDialog {
         self.view.project_tree
     }
 
+    /// The size being chosen, which the sidebar shows before it is saved.
+    pub fn dashboard_badge_size(&self) -> f32 {
+        self.view.dashboard_badge_size
+    }
+
     /// The shift being chosen, which the whole window wears before it is saved.
     pub fn shift(&self) -> theme::Shift {
         self.view.shift
@@ -434,7 +465,8 @@ impl SettingsDialog {
 
     fn view(&mut self, ui: &mut egui::Ui) {
         use crate::settings::view::{
-            DEFAULT_TERMINAL_FONT, MAX_TERMINAL_FONT, MIN_TERMINAL_FONT, clamp_terminal_font,
+            DEFAULT_BADGE_SIZE, DEFAULT_TERMINAL_FONT, MAX_BADGE_SIZE, MAX_TERMINAL_FONT,
+            MIN_BADGE_SIZE, MIN_TERMINAL_FONT, clamp_terminal_font,
         };
         section_label(ui, "Appearance");
         card(ui, |ui| {
@@ -497,6 +529,19 @@ impl SettingsDialog {
                     );
                 },
             );
+            row_divider(ui);
+            slider_row(
+                ui,
+                "Dashboard badges",
+                "The size of the green ring and the yellow badge.",
+                &mut self.view.dashboard_badge_size,
+                MIN_BADGE_SIZE..=MAX_BADGE_SIZE,
+                1.0,
+                DEFAULT_BADGE_SIZE,
+                " pt",
+            );
+            ui.add_space(6.0);
+            dashboard_sample(ui, self.view.dashboard_badge_size);
         });
         footnote(
             ui,
@@ -613,24 +658,54 @@ impl SettingsDialog {
             setting_row(
                 ui,
                 "Default agent",
-                "With no preference, new sessions use the last agent you started in this window.",
+                "With no preference, new sessions start with the agent or preset you last used in this window.",
                 |ui| {
+                    let Self {
+                        default_provider,
+                        default_preset,
+                        presets,
+                        ..
+                    } = self;
+                    let selected = default_preset
+                        .as_deref()
+                        .or(default_provider.map(Provider::label))
+                        .unwrap_or("No preference")
+                        .to_owned();
                     theme::combo_box("default_agent")
-                        .selected_text(
-                            self.default_provider
-                                .map_or("No preference", Provider::label),
-                        )
-                        .width(ui.available_width().min(150.0))
+                        .selected_text(selected)
+                        .width(ui.available_width().min(190.0))
+                        // Room for the agents and a few presets before it scrolls.
+                        .height(420.0)
                         .truncate()
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.default_provider, None, "No preference");
-                            for adapter in forkyard_agents::adapters() {
-                                let provider = adapter.provider();
-                                ui.selectable_value(
-                                    &mut self.default_provider,
-                                    Some(provider),
-                                    provider.label(),
-                                );
+                            let agents = std::iter::once(None).chain(
+                                forkyard_agents::adapters()
+                                    .iter()
+                                    .map(|adapter| Some(adapter.provider())),
+                            );
+                            for agent in agents {
+                                let chosen = default_preset.is_none() && *default_provider == agent;
+                                let name = agent.map_or("No preference", Provider::label);
+                                if ui.selectable_label(chosen, name).clicked() {
+                                    *default_provider = agent;
+                                    *default_preset = None;
+                                }
+                            }
+                            if presets.is_empty() {
+                                return;
+                            }
+                            ui.separator();
+                            ui.label(RichText::new("Presets").small().color(theme::subtle()));
+                            for preset in presets.iter() {
+                                let chosen = default_preset.as_deref() == Some(&preset.name);
+                                if ui
+                                    .selectable_label(chosen, &preset.name)
+                                    .on_hover_text(form::summary(preset))
+                                    .clicked()
+                                {
+                                    *default_provider = Some(preset.provider);
+                                    *default_preset = Some(preset.name.clone());
+                                }
                             }
                         })
                         .response
@@ -651,7 +726,10 @@ impl SettingsDialog {
                 },
             );
         });
-        footnote(ui, "You can change either choice when starting a session.");
+        footnote(
+            ui,
+            "You can change either choice when starting a session. To keep an agent with its model and effort as a preset, choose Save as preset there.",
+        );
     }
 
     fn cli_updates(&mut self, ui: &mut egui::Ui) {
@@ -1277,15 +1355,42 @@ fn setting_row_colored(
     );
 }
 
-/// A size from 60% to 150% of the designed one, as a slider with its value
-/// and a way back to 100%. Returns the slider's response.
+/// A size from 60% to 150% of the designed one. Returns the slider's response.
 fn scale_row(ui: &mut egui::Ui, title: &str, detail: &str, scale: &mut f32) -> egui::Response {
     use crate::settings::view::{
         DEFAULT_CHANGES_SCALE, MAX_CHANGES_SCALE, MIN_CHANGES_SCALE, clamp_changes_scale,
     };
+    let mut percent = (*scale * 100.0).round();
+    let response = slider_row(
+        ui,
+        title,
+        detail,
+        &mut percent,
+        MIN_CHANGES_SCALE * 100.0..=MAX_CHANGES_SCALE * 100.0,
+        5.0,
+        DEFAULT_CHANGES_SCALE * 100.0,
+        "%",
+    );
+    *scale = clamp_changes_scale(percent / 100.0);
+    response
+}
+
+/// A size as a slider with its value and a way back to `default`. Returns the
+/// slider's response.
+#[allow(clippy::too_many_arguments)]
+fn slider_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    detail: &str,
+    size: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f64,
+    default: f32,
+    unit: &str,
+) -> egui::Response {
     let z = crate::settings::view::settings_scale(ui.ctx());
     let mut slider = None;
-    let changed = *scale != DEFAULT_CHANGES_SCALE;
+    let changed = *size != default;
     let mut reset = false;
     two_columns(
         ui,
@@ -1293,7 +1398,7 @@ fn scale_row(ui: &mut egui::Ui, title: &str, detail: &str, scale: &mut f32) -> e
         |ui| {
             ui.label(RichText::new(title).strong());
             ui.add(egui::Label::new(RichText::new(detail).small().color(theme::subtle())).wrap());
-            reset = changed && ui.link("Reset to 100%").clicked();
+            reset = changed && ui.link(format!("Reset to {default:.0}{unit}")).clicked();
         },
         |ui| {
             // Filled from the right: the value keeps its place, the slider leads to it.
@@ -1307,24 +1412,19 @@ fn scale_row(ui: &mut egui::Ui, title: &str, detail: &str, scale: &mut f32) -> e
             let visuals = ui.visuals_mut();
             visuals.widgets.inactive.bg_fill = theme::edge();
             visuals.selection.bg_fill = theme::accent();
-            let mut percent = (*scale * 100.0).round();
             let response = ui
                 .add(
-                    egui::Slider::new(
-                        &mut percent,
-                        MIN_CHANGES_SCALE * 100.0..=MAX_CHANGES_SCALE * 100.0,
-                    )
-                    .step_by(5.0)
-                    .show_value(false)
-                    .trailing_fill(true)
-                    .handle_shape(egui::style::HandleShape::Circle),
+                    egui::Slider::new(size, range)
+                        .step_by(step)
+                        .show_value(false)
+                        .trailing_fill(true)
+                        .handle_shape(egui::style::HandleShape::Circle),
                 )
                 .on_hover_text(format!("Size of {title}"));
-            *scale = clamp_changes_scale(percent / 100.0);
             ui.painter().text(
                 value.right_center(),
                 egui::Align2::RIGHT_CENTER,
-                format!("{:.0}%", *scale * 100.0),
+                format!("{size:.0}{unit}"),
                 egui::TextStyle::Body.resolve(ui.style()),
                 theme::title(),
             );
@@ -1332,9 +1432,41 @@ fn scale_row(ui: &mut egui::Ui, title: &str, detail: &str, scale: &mut f32) -> e
         },
     );
     if reset {
-        *scale = DEFAULT_CHANGES_SCALE;
+        *size = default;
     }
     slider.expect("the control column is always drawn")
+}
+
+/// The sidebar's Dashboard row with its badges at `size`, so a choice is
+/// visible before saving even when no agent is working or waiting.
+fn dashboard_sample(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().min(252.0), 42.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect(
+        rect,
+        8,
+        theme::sidebar(),
+        Stroke::new(1.0, theme::edge()),
+        egui::StrokeKind::Inside,
+    );
+    let middle = rect.left_center();
+    crate::shared::art::Icon::DASHBOARD.paint(
+        ui,
+        middle + egui::vec2(20.5, 0.0),
+        17.0,
+        theme::subtle(),
+    );
+    let name = ui.painter().text(
+        middle + egui::vec2(40.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        "Dashboard",
+        theme::font(14.0, theme::Weight::Medium),
+        theme::body(),
+    );
+    let room = egui::Rect::from_x_y_ranges(name.left()..=rect.right() - 12.0, rect.y_range());
+    crate::app::sidebar::dashboard_badges(ui, room, name.width(), size, 3, 2);
 }
 
 /// An iOS-style switch for boolean settings.
@@ -1677,6 +1809,48 @@ mod tests {
     }
 
     #[test]
+    fn view_page_previews_the_dashboard_badges_and_can_reset_them() {
+        let mut dialog = SettingsDialog::new(None, true, ViewSettings::default());
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let draw = |dialog: &mut SettingsDialog, events| {
+            frame(&ctx, events, |ui| {
+                dialog.view(ui);
+                dialog.footer(ui);
+            })
+        };
+        // How tall the sample draws the badge for waiting agents.
+        let badge = |frame: &egui::FullOutput| {
+            frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == theme::yellow()
+                            && rect.rect.width() == rect.rect.height() =>
+                    {
+                        Some(rect.rect.height())
+                    }
+                    _ => None,
+                })
+                .expect("The sample badge")
+        };
+        draw(&mut dialog, vec![]);
+        let shown = draw(&mut dialog, vec![]);
+        assert_eq!(badge(&shown).round(), 22.0);
+        center(&shown, "22 pt");
+        assert!(find(&shown, "Reset to 22 pt").is_none());
+
+        dialog.view.dashboard_badge_size = 28.0;
+        let shown = draw(&mut dialog, vec![]);
+        assert_eq!(badge(&shown).round(), 28.0);
+        center(&shown, "Save changes");
+        draw(&mut dialog, click(center(&shown, "Reset to 22 pt")));
+        center(&draw(&mut dialog, vec![]), "Done");
+        assert_eq!(dialog.view, ViewSettings::default());
+    }
+
+    #[test]
     fn view_page_previews_the_changes_size_and_can_reset_it() {
         let mut dialog = SettingsDialog::new(None, true, ViewSettings::default());
         let ctx = egui::Context::default();
@@ -1751,5 +1925,75 @@ mod tests {
             );
             selected = choice;
         }
+    }
+
+    #[test]
+    fn default_agent_picker_offers_saved_presets_beside_the_agents() {
+        let preset = |name: &str, provider| AgentPreset {
+            name: name.into(),
+            provider,
+            model: String::new(),
+            reasoning_effort: "high".into(),
+        };
+        let presets = [
+            preset("Deep", Provider::Codex),
+            preset("Quick", Provider::Claude),
+        ];
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let draw = |dialog: &mut SettingsDialog, events| {
+            frame(&ctx, events, |ui| {
+                dialog.general(ui);
+                dialog.footer(ui);
+            })
+        };
+        // Open the menu on what is chosen, then choose from it.
+        let choose = |dialog: &mut SettingsDialog, selected: &str, choice: &str| {
+            let form = draw(dialog, vec![]);
+            draw(dialog, click(center(&form, selected)));
+            draw(dialog, vec![]);
+            let menu = draw(dialog, vec![]);
+            center(&menu, "Presets");
+            draw(dialog, click(center(&menu, choice)));
+            draw(dialog, vec![])
+        };
+        let mut dialog = SettingsDialog::new(Some(Provider::Pi), true, ViewSettings::default())
+            .with_presets(&presets, None);
+        draw(&mut dialog, vec![]);
+
+        // A preset brings its agent with it, which is what is left should the
+        // preset be removed.
+        let form = choose(&mut dialog, "Pi", "Deep");
+        center(&form, "Deep");
+        center(&form, "Save changes");
+        assert_eq!(dialog.default_preset.as_deref(), Some("Deep"));
+        assert_eq!(dialog.default_provider, Some(Provider::Codex));
+        // An agent chosen after it is that agent alone.
+        let form = choose(&mut dialog, "Deep", "Claude Code");
+        center(&form, "Save changes");
+        assert_eq!(dialog.default_preset, None);
+        assert_eq!(dialog.default_provider, Some(Provider::Claude));
+        let form = choose(&mut dialog, "Claude Code", "Pi");
+        center(&form, "Done");
+
+        // Opened on a default preset, the page names it and has nothing to save.
+        let mut dialog = SettingsDialog::new(Some(Provider::Codex), true, ViewSettings::default())
+            .with_presets(&presets, Some(&presets[0]));
+        let form = draw(&mut dialog, vec![]);
+        center(&form, "Deep");
+        center(&form, "Done");
+        // The same agent without its preset is a change.
+        let form = choose(&mut dialog, "Deep", "Codex");
+        center(&form, "Save changes");
+        assert_eq!(dialog.default_preset, None);
+
+        // With nothing saved the menu lists the agents alone.
+        let mut dialog = SettingsDialog::new(None, true, ViewSettings::default());
+        let form = draw(&mut dialog, vec![]);
+        draw(&mut dialog, click(center(&form, "No preference")));
+        draw(&mut dialog, vec![]);
+        let menu = draw(&mut dialog, vec![]);
+        center(&menu, "Antigravity");
+        assert!(find(&menu, "Presets").is_none());
     }
 }

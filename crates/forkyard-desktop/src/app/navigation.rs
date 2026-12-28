@@ -6,6 +6,9 @@ use forkyard_core::{ProjectId, SessionId, SessionKind, Workspace};
 pub enum Action {
     Dashboard,
     Git,
+    Extension(super::extensions::Builtin),
+    WorkflowRun(uuid::Uuid),
+    MergeQueue(ProjectId),
     Project(ProjectId),
     Session(SessionId),
     AgentTerminal(SessionId),
@@ -99,6 +102,13 @@ fn entries(
             action: Action::Manager,
         },
     ];
+    for extension in super::extensions::Builtin::ALL {
+        entries.push(Entry {
+            title: extension.title().into(),
+            detail: extension.description().into(),
+            action: Action::Extension(extension),
+        });
+    }
     if workspace
         .projects
         .iter()
@@ -128,6 +138,33 @@ fn entries(
                 action: Action::Project(project.id),
             });
         }
+        let mut workers = std::collections::HashMap::new();
+        for w in workspace
+            .workflows
+            .iter()
+            .filter(|w| w.project == project.id)
+        {
+            for run in w.runs.iter().rev() {
+                entries.push(Entry {
+                    title: run.graph.name.clone(),
+                    detail: format!(
+                        "Workflow run · {} · {}",
+                        project.name,
+                        run.task
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .chars()
+                            .take(100)
+                            .collect::<String>()
+                    ),
+                    action: Action::WorkflowRun(run.id),
+                });
+                for (node, _, id) in run.agents() {
+                    workers.insert(id, node);
+                }
+            }
+        }
         for session in workspace
             .sessions
             .iter()
@@ -139,7 +176,10 @@ fn entries(
                 session.provider.label()
             };
             entries.push(Entry {
-                title: session.title.clone(),
+                title: match workers.get(&session.id) {
+                    Some(n) if session.title.eq_ignore_ascii_case("agent") => n.session_title(),
+                    _ => session.title.clone(),
+                },
                 detail: format!("{} · {provider} · {}", project.name, session.status.label()),
                 action: Action::Session(session.id),
             });
@@ -366,7 +406,23 @@ mod tests {
     fn empty_workspace_only_offers_actions_that_can_run() {
         let workspace = Workspace::default();
         let matches = search(&workspace, None, None, "");
-        assert_eq!(matches.len(), 6);
+        assert_eq!(
+            matches.len(),
+            6 + super::super::extensions::Builtin::ALL.len()
+        );
+        for extension in super::super::extensions::Builtin::ALL {
+            assert!(
+                matches
+                    .iter()
+                    .any(|entry| entry.action == Action::Extension(extension))
+            );
+        }
+        let overview = search(&workspace, None, None, "project overview");
+        assert_eq!(overview.len(), 1);
+        assert_eq!(
+            overview[0].action,
+            Action::Extension(super::super::extensions::Builtin::ProjectOverview)
+        );
         assert!(matches.iter().any(|entry| entry.action == Action::Manager));
         assert_eq!(matches[0].action, Action::NewProject);
     }

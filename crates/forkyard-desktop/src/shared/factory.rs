@@ -1,7 +1,6 @@
-//! The factory floor, where the three agents work an assembly line: the
-//! developer at the bench, the forklift driver and the robot's operator. The
-//! dashboard shows the whole floor, and the sidebar the station of the agent
-//! whose session is open.
+//! The factory's scenery and assembly line. The sidebar shows the original
+//! staffed stations. The dashboard brings its own crew and repeats the
+//! window bay to make room for them.
 use super::{art::Agent, theme};
 use eframe::egui::{self, Color32, Pos2, Rect, TextureHandle, Ui, Vec2, pos2, vec2};
 use std::time::Duration;
@@ -443,7 +442,7 @@ fn texture(ctx: &egui::Context, name: &'static str, png: &'static [u8]) -> Textu
 
 /// How far through the loop the floor is, in milliseconds. Still when
 /// animations are off, and while the window is in the background.
-fn moment(ui: &Ui) -> f32 {
+pub(crate) fn moment(ui: &Ui) -> f32 {
     if ui.style().animation_time <= 0.0 {
         return 0.0;
     }
@@ -457,16 +456,8 @@ fn at_time(seconds: f64) -> f32 {
     ((seconds.max(0.0) * 1000.0) % f64::from(LOOP)) as f32
 }
 
-/// Draws the part of the floor that starts `offset` points from its left edge
-/// into `rect`, at `scale`. `radius` rounds the corners of the picture.
-fn paint(ui: &Ui, rect: Rect, offset: f32, scale: f32, radius: f32) {
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let time = moment(ui);
-    let origin = rect.min - vec2(offset * scale, 0.0);
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-
+/// A vertical slice of the original backdrop, in drawing coordinates.
+fn backdrop(ui: &Ui, rect: Rect, from: f32, to: f32, corners: egui::CornerRadius) {
     // By day the sky in the windows is light. The floor itself is as dark.
     let (name, png): (_, &'static [u8]) = match theme::shift() {
         theme::Shift::Night => (
@@ -478,18 +469,29 @@ fn paint(ui: &Ui, rect: Rect, offset: f32, scale: f32, radius: f32) {
             include_bytes!("../../../../assets/factory/background-day.png"),
         ),
     };
-    let floor = Rect::from_min_size(origin, SIZE * scale).intersect(rect);
-    let uv = Rect::from_min_max(
-        pos2((floor.left() - origin.x) / (SIZE.x * scale), 0.0),
-        pos2((floor.right() - origin.x) / (SIZE.x * scale), 1.0),
-    );
-    painter.add(
-        egui::epaint::RectShape::filled(floor, radius, Color32::WHITE)
+    let uv = Rect::from_min_max(pos2(from / SIZE.x, 0.0), pos2(to / SIZE.x, 1.0));
+    ui.painter().add(
+        egui::epaint::RectShape::filled(rect, corners, Color32::WHITE)
             .with_texture(texture(ui.ctx(), name, png).id(), uv),
     );
+}
 
+fn equipment(ui: &Ui, rect: Rect, offset: f32, time: f32, staffed: bool) {
+    let scale = rect.height() / SIZE.y;
+    let origin = rect.min - vec2(offset * scale, 0.0);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     for layer in &LAYERS {
-        let pose = layer.part.pose(time);
+        // An empty cab stays parked. The cab details include the driver's hand.
+        let pose = match layer.part {
+            _ if staffed => layer.part.pose(time),
+            Part::Chassis | Part::Lift | Part::Lug => layer.part.pose(0.0),
+            Part::Forearm
+            | Part::Gripper
+            | Part::BoardLamp
+            | Part::ConveyorLeds
+            | Part::ServerActivity => layer.part.pose(time),
+            _ => continue,
+        };
         let place = Rect::from_min_size(
             origin + (layer.at + pose.offset) * scale,
             layer.size * scale,
@@ -506,19 +508,47 @@ fn paint(ui: &Ui, rect: Rect, offset: f32, scale: f32, radius: f32) {
     }
 }
 
-/// The whole floor, as wide as `width`. Returns the room it took.
-pub fn banner(ui: &mut Ui, width: f32) -> egui::Response {
-    let scale = width / SIZE.x;
-    let (rect, response) = ui.allocate_exact_size(SIZE * scale, egui::Sense::hover());
-    paint(ui, rect, 0.0, scale, 10.0);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Image,
-            true,
-            "The factory floor, where the agents work",
-        )
-    });
-    response
+pub fn empty(ui: &Ui, rect: Rect) {
+    backdrop(ui, rect, 0.0, SIZE.x, 10.into());
+    equipment(ui, rect, 0.0, moment(ui), false);
+}
+
+/// Fit the skyline to the floor, keeping the robot and conveyor at the
+/// right end if there's room. Return the area available for workstations.
+pub fn hall(ui: &Ui, rect: Rect, needed: f32, time: f32) -> Rect {
+    const ROBOT: f32 = 674.0;
+    const WINDOW: f32 = 338.0;
+    let scale = rect.height() / SIZE.y;
+    let machine_width = (SIZE.x - ROBOT) * scale;
+    let mut room = rect;
+    if room.width() - needed >= machine_width {
+        room.max.x -= machine_width;
+        let machine = Rect::from_min_max(room.right_top(), rect.max);
+        let right = egui::CornerRadius {
+            ne: 10,
+            se: 10,
+            ..Default::default()
+        };
+        backdrop(ui, machine, ROBOT, SIZE.x, right);
+        equipment(ui, machine, ROBOT, time, false);
+    }
+    let bays = (room.width() / ((ROBOT - WINDOW) * scale)).round().max(1.0) as usize;
+    let width = room.width() / bays as f32;
+    for i in 0..bays {
+        let mut bay = room;
+        bay.min.x += i as f32 * width;
+        bay.max.x = bay.min.x + width;
+        let left = if i == 0 { 10 } else { 0 };
+        let right = if i + 1 == bays && room == rect { 10 } else { 0 };
+        let corners = egui::CornerRadius {
+            nw: left,
+            sw: left,
+            ne: right,
+            se: right,
+        };
+        backdrop(ui, bay, WINDOW, ROBOT, corners);
+    }
+    room
 }
 
 /// The height of the station at the foot of the sidebar.
@@ -526,6 +556,9 @@ pub const STATION_HEIGHT: f32 = SIZE.y;
 
 /// The station `agent` works at, filling `rect` from its left edge.
 pub fn station(ui: &Ui, rect: Rect, agent: Agent) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     let scale = rect.height() / SIZE.y;
     // Where each agent stands on the floor.
     let offset: f32 = match agent {
@@ -535,7 +568,10 @@ pub fn station(ui: &Ui, rect: Rect, agent: Agent) {
     };
     // A wide sidebar sees further along the line, never past its end.
     let offset = offset.min(SIZE.x - rect.width() / scale).max(0.0);
-    paint(ui, rect, offset, scale, 0.0);
+    let mut floor = rect;
+    floor.max.x = floor.right().min(rect.left() + (SIZE.x - offset) * scale);
+    backdrop(ui, floor, offset, offset + floor.width() / scale, 0.into());
+    equipment(ui, rect, offset, moment(ui), true);
 }
 
 #[cfg(test)]

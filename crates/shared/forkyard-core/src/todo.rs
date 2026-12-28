@@ -40,6 +40,22 @@ pub struct Todo {
     pub done: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<TodoImage>,
+    /// The section of its list it is filed under, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<Uuid>,
+    /// The section of its project's list a session took it from. It goes back
+    /// there if the session hands it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_section: Option<Uuid>,
+}
+
+/// A heading on one list that the user files todos and notes under. Each list
+/// has its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoSection {
+    pub id: Uuid,
+    pub owner: TodoOwner,
+    pub name: String,
 }
 
 /// An image attached to a todo or a note. The workspace keeps only this
@@ -121,6 +137,9 @@ pub const MAX_TODO_TITLE: usize = 200;
 pub const MAX_TODO_DETAILS: usize = 16 * 1024;
 pub const MAX_TODO_IMAGES: usize = 10;
 pub const MAX_TODO_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+pub const MAX_TODO_SECTION_NAME: usize = 60;
+/// How many sections one list can have.
+pub const MAX_TODO_SECTIONS: usize = 50;
 
 fn todo_text(title: &str, details: &str) -> Result<(String, String)> {
     let title = title.trim();
@@ -141,19 +160,61 @@ fn todo_text(title: &str, details: &str) -> Result<(String, String)> {
     Ok((title.to_owned(), details.to_owned()))
 }
 
+fn section_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    ensure!(!name.is_empty(), "Give the section a name");
+    ensure!(
+        !name.chars().any(char::is_control),
+        "Use a single line for the section's name"
+    );
+    ensure!(
+        name.chars().count() <= MAX_TODO_SECTION_NAME,
+        "Keep the section's name to {MAX_TODO_SECTION_NAME} characters"
+    );
+    Ok(name.to_owned())
+}
+
 impl Workspace {
-    /// One list, in the order the user sees it.
+    /// One list, in the order its items were put in. Within a section, and
+    /// among the items in no section, this is the order the user sees.
     pub fn todos(&self, owner: TodoOwner) -> impl Iterator<Item = &Todo> {
         self.todos.iter().filter(move |todo| todo.owner == owner)
     }
 
-    pub fn add_todo(
-        &mut self,
-        owner: TodoOwner,
-        kind: TodoKind,
-        title: &str,
-        details: &str,
-    ) -> Result<Uuid> {
+    /// One list as the user reads it: what is in no section, then what is
+    /// filed under each section in turn.
+    pub fn todos_by_section(&self, owner: TodoOwner) -> Vec<&Todo> {
+        let sections = self
+            .todo_sections(owner)
+            .map(|section| section.id)
+            .collect::<Vec<_>>();
+        let place = |todo: &&Todo| {
+            let section = todo.section?;
+            sections.iter().position(|id| *id == section)
+        };
+        let mut todos = self.todos(owner).collect::<Vec<_>>();
+        todos.sort_by_key(|todo| place(todo).map_or(0, |index| index + 1));
+        todos
+    }
+
+    /// The sections of one list, in the order the user sees them. The items
+    /// in no section come before the first.
+    pub fn todo_sections(&self, owner: TodoOwner) -> impl Iterator<Item = &TodoSection> {
+        self.todo_sections
+            .iter()
+            .filter(move |section| section.owner == owner)
+    }
+
+    /// The name of the section a todo is filed under on its list.
+    pub fn todo_section_name(&self, todo: &Todo) -> Option<&str> {
+        let id = todo.section?;
+        self.todo_sections
+            .iter()
+            .find(|section| section.id == id && section.owner == todo.owner)
+            .map(|section| &*section.name)
+    }
+
+    fn check_todo_owner(&self, owner: TodoOwner) -> Result<()> {
         match owner {
             TodoOwner::Project(id) => ensure!(
                 self.projects.iter().any(|p| p.id == id),
@@ -163,6 +224,133 @@ impl Workspace {
                 self.session(id)?;
             }
         }
+        Ok(())
+    }
+
+    fn todo_section(&self, id: Uuid) -> Result<&TodoSection> {
+        self.todo_sections
+            .iter()
+            .find(|section| section.id == id)
+            .ok_or_else(|| anyhow::anyhow!("Section not found"))
+    }
+
+    /// No two sections of a list share a name, so a name says which is meant.
+    fn check_section_name(&self, owner: TodoOwner, name: &str, except: Option<Uuid>) -> Result<()> {
+        ensure!(
+            !self
+                .todo_sections(owner)
+                .any(|section| Some(section.id) != except
+                    && section.name.to_lowercase() == name.to_lowercase()),
+            "This list already has a section called {name}"
+        );
+        Ok(())
+    }
+
+    /// Add a section after those the list has.
+    pub fn add_todo_section(&mut self, owner: TodoOwner, name: &str) -> Result<Uuid> {
+        self.check_todo_owner(owner)?;
+        let name = section_name(name)?;
+        self.check_section_name(owner, &name, None)?;
+        ensure!(
+            self.todo_sections(owner).count() < MAX_TODO_SECTIONS,
+            "A list can have up to {MAX_TODO_SECTIONS} sections"
+        );
+        let id = Uuid::new_v4();
+        self.todo_sections.push(TodoSection { id, owner, name });
+        Ok(id)
+    }
+
+    pub fn rename_todo_section(&mut self, id: Uuid, name: &str) -> Result<()> {
+        let owner = self.todo_section(id)?.owner;
+        let name = section_name(name)?;
+        self.check_section_name(owner, &name, Some(id))?;
+        if let Some(section) = self.todo_sections.iter_mut().find(|s| s.id == id) {
+            section.name = name;
+        }
+        Ok(())
+    }
+
+    /// Put a section in front of another on the same list, or after the
+    /// list's last. Its items go with it.
+    pub fn move_todo_section(&mut self, id: Uuid, before: Option<Uuid>) -> Result<()> {
+        let owner = self.todo_section(id)?.owner;
+        if let Some(before) = before {
+            ensure!(
+                self.todo_section(before)?.owner == owner,
+                "These sections are not on the same list"
+            );
+            if before == id {
+                return Ok(());
+            }
+        }
+        let position =
+            |sections: &[TodoSection], id| sections.iter().position(|section| section.id == id);
+        let Some(from) = position(&self.todo_sections, id) else {
+            return Ok(());
+        };
+        let section = self.todo_sections.remove(from);
+        let to = before
+            .and_then(|before| position(&self.todo_sections, before))
+            .unwrap_or(self.todo_sections.len());
+        self.todo_sections.insert(to, section);
+        Ok(())
+    }
+
+    /// Take a section off its list. What was filed under it stays on the
+    /// list, after the items that were in no section already.
+    pub fn delete_todo_section(&mut self, id: Uuid) -> Result<()> {
+        self.todo_section(id)?;
+        self.todo_sections.retain(|section| section.id != id);
+        let (mut filed, mut todos): (Vec<_>, Vec<_>) = std::mem::take(&mut self.todos)
+            .into_iter()
+            .partition(|todo| todo.section == Some(id));
+        for todo in &mut filed {
+            todo.section = None;
+        }
+        todos.append(&mut filed);
+        for todo in &mut todos {
+            if todo.from_section == Some(id) {
+                todo.from_section = None;
+            }
+        }
+        self.todos = todos;
+        Ok(())
+    }
+
+    /// File a todo or a note under a section of its list, or under none, in
+    /// front of another item filed there or after them all.
+    pub fn place_todo(
+        &mut self,
+        id: Uuid,
+        section: Option<Uuid>,
+        before: Option<Uuid>,
+    ) -> Result<()> {
+        let owner = self.todo_mut(id)?.owner;
+        if let Some(section) = section {
+            ensure!(
+                self.todo_section(section)?.owner == owner,
+                "This section is on another list"
+            );
+        }
+        if let Some(before) = before.filter(|before| *before != id) {
+            let before = self.todo_mut(before)?;
+            ensure!(
+                before.owner == owner && before.section == section,
+                "These are no longer in the same place"
+            );
+        }
+        self.todo_mut(id)?.section = section;
+        self.move_todo(id, before)
+    }
+
+    pub fn add_todo(
+        &mut self,
+        owner: TodoOwner,
+        kind: TodoKind,
+        title: &str,
+        details: &str,
+    ) -> Result<Uuid> {
+        self.check_todo_owner(owner)?;
         let (title, details) = todo_text(title, details)?;
         let id = Uuid::new_v4();
         self.todos.push(Todo {
@@ -173,6 +361,8 @@ impl Workspace {
             details,
             done: false,
             images: vec![],
+            section: None,
+            from_section: None,
         });
         Ok(id)
     }
@@ -212,7 +402,7 @@ impl Workspace {
     }
 
     /// Put a todo or a note in front of another on the same list, or at the
-    /// end of the list.
+    /// end of the list. It stays in its section.
     pub fn move_todo(&mut self, id: Uuid, before: Option<Uuid>) -> Result<()> {
         let owner = self.todo_mut(id)?.owner;
         if let Some(before) = before {
@@ -250,8 +440,26 @@ impl Workspace {
     }
 
     /// Move an open todo from the session's project list to the end of the
-    /// session's own. Claiming a todo the session already has changes nothing.
+    /// session's own, out of any section: a session's list has its own.
+    /// Claiming a todo the session already has changes nothing.
     pub fn claim_todo(&mut self, session: SessionId, id: Uuid) -> Result<()> {
+        let Some(index) = self.claimable_todo(session, id)? else {
+            return Ok(());
+        };
+        let mut todo = self.todos.remove(index);
+        todo.owner = TodoOwner::Session(session);
+        todo.from_section = todo.section.take();
+        self.todos.push(todo);
+        Ok(())
+    }
+
+    /// Whether a session may have a todo, before anything is done about it.
+    pub fn check_todo_claim(&self, session: SessionId, id: Uuid) -> Result<()> {
+        self.claimable_todo(session, id).map(drop)
+    }
+
+    /// Where the todo a session may claim is. Nowhere, when it has it already.
+    fn claimable_todo(&self, session: SessionId, id: Uuid) -> Result<Option<usize>> {
         let actor = self.session(session)?;
         ensure!(!actor.is_archived(), "This session is archived");
         let project = actor.project_id;
@@ -262,7 +470,7 @@ impl Workspace {
             .ok_or_else(|| anyhow::anyhow!("Todo not found"))?;
         let todo = &self.todos[index];
         match todo.owner {
-            TodoOwner::Session(owner) if owner == session => return Ok(()),
+            TodoOwner::Session(owner) if owner == session => return Ok(None),
             TodoOwner::Session(owner) => ensure!(
                 self.session(owner)?.project_id != project,
                 "Another session has already claimed this todo"
@@ -275,14 +483,12 @@ impl Workspace {
         );
         ensure!(todo.kind == TodoKind::Todo, "A note cannot be claimed");
         ensure!(!todo.done, "This todo is already done");
-        let mut todo = self.todos.remove(index);
-        todo.owner = TodoOwner::Session(session);
-        self.todos.push(todo);
-        Ok(())
+        Ok(Some(index))
     }
 
     /// A session that is archived or deleted hands its unfinished todos back
-    /// to its project. Finished todos and notes stay with it. Manager and
+    /// to its project, each to the section it was taken from if the project
+    /// still has it. Finished todos and notes stay with it. Manager and
     /// cleanup sessions have no project list to hand them to.
     pub(crate) fn release_todos(&mut self, id: SessionId) {
         let Some(project) = self
@@ -301,8 +507,14 @@ impl Workspace {
         let (mut released, mut todos): (Vec<_>, Vec<_>) = std::mem::take(&mut self.todos)
             .into_iter()
             .partition(|todo| todo.owner == TodoOwner::Session(id) && todo.is_open());
+        let owner = TodoOwner::Project(project);
         for todo in &mut released {
-            todo.owner = TodoOwner::Project(project);
+            todo.owner = owner;
+            todo.section = todo.from_section.take().filter(|id| {
+                self.todo_sections
+                    .iter()
+                    .any(|section| section.id == *id && section.owner == owner)
+            });
         }
         todos.append(&mut released);
         self.todos = todos;

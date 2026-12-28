@@ -59,6 +59,20 @@ impl Activity {
     pub fn unseen(&self) -> bool {
         self.group == Group::Ready && !self.working && !self.seen
     }
+
+    /// A finished turn the user has already read. Pausing sets it aside.
+    pub fn lounging(&self) -> bool {
+        self.group == Group::Ready && !self.working && self.seen
+    }
+
+    /// Keep details such as "Ready to review" alongside the read state.
+    pub fn status_label(&self) -> std::borrow::Cow<'static, str> {
+        if self.lounging() {
+            format!("Lounging · {}", self.label).into()
+        } else {
+            self.label.into()
+        }
+    }
 }
 pub fn eligible(session: &Session) -> bool {
     forkyard_protocol::activity::eligible(session)
@@ -126,11 +140,21 @@ mod tests {
     fn a_stopped_session_waits_for_the_user_until_it_is_seen() {
         assert!(activity(Group::Ready, false, false).unseen());
         assert!(activity(Group::Ready, false, false).waiting_for_user());
+        assert!(!activity(Group::Ready, false, false).lounging());
         assert!(!activity(Group::Ready, false, true).unseen());
+        assert!(activity(Group::Ready, false, true).lounging());
+        assert!(!activity(Group::Ready, true, true).lounging());
         // Once seen, a stopped session no longer counts toward the badges.
         assert!(!activity(Group::Ready, false, true).waiting_for_user());
-        for group in [Group::Attention, Group::Working, Group::Offline] {
+        for group in [
+            Group::Attention,
+            Group::Working,
+            Group::Offline,
+            Group::Paused,
+            Group::Archived,
+        ] {
             assert!(!activity(group, group == Group::Working, false).unseen());
+            assert!(!activity(group, false, true).lounging());
         }
     }
 }

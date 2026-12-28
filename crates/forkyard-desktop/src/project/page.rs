@@ -1,7 +1,10 @@
-//! What a project shows when none of its sessions is open: its todos, and the
-//! commands saved to run in its sessions. Other project views can become tabs
-//! beside them.
-use crate::{app::panes, project::commands, shared::controller::Controller, todo};
+//! A project's todos, saved commands and merge queue.
+use crate::{
+    app::panes,
+    project::{commands, merge_queue},
+    shared::controller::Controller,
+    todo,
+};
 use eframe::egui;
 use forkyard_core::{ProjectId, SessionId, TodoOwner};
 
@@ -15,15 +18,16 @@ pub enum PageAction {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Tab {
+pub(crate) enum Tab {
     #[default]
     Todos,
     Commands,
+    MergeQueue,
 }
 
 #[derive(Default)]
 pub struct ProjectPage {
-    tab: Tab,
+    pub(crate) tab: Tab,
     todos: todo::Lists,
     commands: commands::Commands,
 }
@@ -47,13 +51,22 @@ impl ProjectPage {
             panes::tab_strip(ui, |ui| {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.x = panes::TAB_GAP;
-                    let todos = todo::tab_label(&controller.workspace, owner);
-                    for (tab, key, label) in [
-                        (Tab::Todos, "todos", todos.as_str()),
-                        (Tab::Commands, "commands", "Commands"),
+                    let todos = todo::open_count(&controller.workspace, owner);
+                    let queue = controller.workspace.pending_merges(project);
+                    for (tab, key, label, count) in [
+                        (Tab::Todos, "todos", "Todos", todos),
+                        (Tab::Commands, "commands", "Commands", 0),
+                        (Tab::MergeQueue, "merge_queue", "Merge queue", queue),
                     ] {
-                        let (response, _) =
-                            panes::session_tab(ui, key, label, self.tab == tab, false, false);
+                        let (response, _) = panes::session_tab(
+                            ui,
+                            key,
+                            label,
+                            count,
+                            self.tab == tab,
+                            false,
+                            false,
+                        );
                         if response.clicked() {
                             self.tab = tab;
                         }
@@ -73,6 +86,7 @@ impl ProjectPage {
                 .inner_margin(egui::Margin::symmetric(32, 20))
                 .show(ui, |ui| match self.tab {
                     Tab::Todos => self.todos.ui(ui, controller, owner),
+                    Tab::MergeQueue => merge_queue::tab::show(ui, &controller.workspace, project),
                     Tab::Commands => {
                         if let Some((session, terminal)) = self.commands.ui(ui, controller, project)
                         {

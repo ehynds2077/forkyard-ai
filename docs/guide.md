@@ -1,16 +1,226 @@
 # Using Forkyard
 
+Use **Back** and **Forward** in the top bar to revisit projects, sessions, and other views in the current window. Opening a different view after going back clears the forward history. Switching tabs within a project or session doesn't add a step.
+
 ## Projects
 
-A project is one or more folders, usually Git repositories. Add one with **Add a folder**, or **+** in the sidebar. Add further folders later with **Manage folders…** in the project's menu; they apply to new sessions.
+A project is one or more folders, usually Git repositories. Add one with **+** in the sidebar. **Existing folder** adds a folder you already have. **New project** asks for a name and makes the folder for you, with a new Git repository and an empty first commit. It goes where most of your projects are, or in `~/Projects` if you have none; change **Location** to put it elsewhere. Add further folders later with **Manage folders…** in the project's menu; they apply to new sessions.
 
-Right-click a project to mark it inactive, change its folders or delete it. An inactive project is left out of the dashboard and badges, but its agents keep running. Deleting a project removes its sessions, their history in Forkyard and the worktrees Forkyard made for them. Your folders, branches and the agents' own saved conversations stay.
+A project's app icon is shown beside its name in the sidebar. Forkyard looks for one in the project's folders: an Xcode icon set, an `.icns` file, an Android launcher icon, an image named like `icon` or `app-icon`, then a website's touch icon, favicon or logo. It looks again every ten minutes, so an icon added later appears by itself. Right-click the project and choose **Change icon…** to pick another icon from the project, use an image or SVG of your own, or show none.
 
-A project's page has two tabs, **Todos** and **Commands**.
+Right-click a project to rename it, change its icon, mark it inactive, change its folders or delete it. Renaming changes only the name Forkyard shows: the project's folder keeps its own. An inactive project is left out of the dashboard and badges, but its agents keep running. Deleting a project removes its sessions, their history in Forkyard and the worktrees Forkyard made for them. Your folders, branches and the agents' own saved conversations stay.
+
+A project's page has three tabs, **Todos**, **Commands** and **Merge queue**.
+The [merge queue](merge-queue.md) tab counts active, waiting and blocked
+submissions. The count disappears when the queue is empty.
+While a merge runs, a purple Git icon appears on the project's sidebar row.
+Hover over the project name to see the current step.
+
+Choose **Project overview** from the **⋯** menu beside Forkyard or search
+for it with ⌘K (Ctrl+K on Windows). This built-in extension shows one active
+project at a time. Select a session count to filter the agent breakdown and
+list, then open a session from a row. The activity strip shows the last five
+minutes in ten-second steps. Gaps mean the view had no reading. Choose
+**Session tree** to see which sessions started subsessions.
+
+The open todo count excludes notes, completed items and tasks already assigned
+to sessions. The merge queue count includes blocked work. See the
+[extensions plan](extensions.md) for the proposed SDK.
+
+## Performance and token usage
+
+Open either dashboard from **⋯** beside Forkyard or search by name with
+⌘K (Ctrl+K on Windows). Choose a session row to open the conversation.
+
+**Performance** samples CPU and resident memory while the view is open.
+Choose one or five minutes and hover over either chart to compare both
+readings at the same time. Sort running agents by CPU or memory, or choose
+**All processes › Process tree** to expand or collapse their children.
+100% CPU means one busy core. An agent includes its child processes.
+Separate terminal tabs appear under **All processes**. Resident memory can
+include shared pages in more than one process.
+
+**Tool activity** lists active and recent tool calls in the last 512 KiB of
+each running agent's event log. Counts cover that part of the log. The view
+omits arguments and output. **Storage** measures selected folders on demand
+and shows free space on the volume holding Forkyard's data. Shared files can
+count toward multiple folders. See **Settings › Worktrees** for individual
+checkouts.
+
+**Token usage** shows the remaining percentage and reset time for each
+reported account window, such as five hours or a week. Select a provider's
+name to filter sessions, or select a window to see **Limit history**. An expired
+window waits for a new report. A dash means there is no reading.
+
+**Session context** shows how much of the model's window a conversation uses.
+Choose **Highest use** to find conversations closest to filling it. Select a
+small graph to inspect up to 32 recent readings from the session log. They
+are spaced by reading, oldest first. Hover for exact token counts and changes,
+pinch to zoom and drag to pan. Double-click to reset. Choose **Open session**
+to continue working. **Token counts** shows totals across requests and the
+last request when the provider reports them.
+
+**Limit history** plots up to an hour of reported account usage. With a known
+reset time and at least three recent reports spanning ten minutes, Forkyard can
+estimate whether rising usage will reach the limit before the reset. It assumes
+the same pace continues. A reset, falling usage or a gap over ten minutes starts
+a new series. Each dashboard samples only while open and keeps its charts in
+memory.
+
+- **Codex** uses the [local app server](https://developers.openai.com/codex/app-server/)
+  for account limits and live context. Saved readings can come from the end
+  of the linked conversation's local log. An older session host can show the
+  Codex server's resource use under Session host. Restart the host from
+  **Settings › Session host** when your sessions are idle for full attribution
+  and live context.
+- **Claude Code** shares context through its [status line](https://code.claude.com/docs/en/statusline).
+  Start or resume a Claude session in Forkyard and send a prompt. Eligible
+  plans can report five-hour and weekly limits after a reply. Forkyard passes
+  the original input to your personal status command and keeps its output.
+  Project status lines and disabled or unreadable settings are left alone.
+  **Last input** uses the most recent recorded input, including cached tokens,
+  when no status report exists. It does not predict an account limit.
+- **Pi** can report estimated context (≈) and last-call tokens. **OpenCode**
+  can report last-call tokens. Other values appear only when available.
+
+## Workflow editor
+
+Open **⋯ → Workflow editor** in the sidebar or search for it with ⌘K
+(Ctrl+K on Windows). The workflow name opens the list of saved designs and
+templates. **Feature delivery** starts with three parallel agents, a join,
+a review and human sign-off. **Test & triage** splits after a saved check.
+
+### Try a rehearsal
+
+Choose **Rehearse**. Nothing launches or changes in your project. Pause to
+choose a running step, then **Pass now** or **Simulate failure**. Try failing
+**Run checks** in **Test & triage** to see the investigation path light up.
+A human checkpoint waits for **Approve** or **Reject**. Choose **Back to
+editor** to leave the simulation.
+
+### Build a workflow
+
+- Click or drag steps from the bottom bar. Drag a right port onto another
+  step to connect it. You can also click the port and then the destination.
+  Select a step to configure it or remove connections in the inspector.
+- Start with one trigger. An output can feed several parallel steps. Add a
+  join to wait for all active paths. A condition follows an agent or command.
+  Wire its upper green port for success and lower red port for failure.
+  A failure routed through a condition takes that path immediately. Other
+  failures block their path until you retry the step or cancel the run.
+- Drag empty space to pan, pinch to zoom and double-click the background
+  to fit. Shift-click steps or Shift-drag a box for a group. Use ⌘D to
+  duplicate, Delete to remove, ⌘Z to undo and ⇧⌘Z to redo. Use Ctrl in
+  place of ⌘ on Windows. **Arrange** lays out steps in dependency order.
+- Choose **Edit** to rename, duplicate or share the design as JSON. Review
+  the prompts before sharing. Importing creates a draft. Choose saved
+  commands and presets available in the destination project.
+- **Save** keeps the layout and settings in the chosen project. You can save
+  unfinished designs. The editor checks the connections again before running.
+
+### Choose where agents work
+
+Try **Shared workspace** for one branch or **Compare two builds** for
+alternatives. Replace the example paths with small areas of your project.
+Select an agent and choose its **Execution** mode.
+
+- **Lightweight** clarifies a task, summarizes a handoff or makes a decision.
+  The output stays on the step. No agent session or checkout is created.
+- **Reader** gets a snapshot of selected files in an upstream **Worktree**.
+- **Scoped worker** can also propose full text replacements and new files
+  under **Read & write**. Forkyard checks the proposed paths and the original
+  file contents before applying changes. No file deletions or shell commands.
+- **Private worker** starts a normal, interactive session in its own
+  worktree. Existing designs keep this behavior. Choose this mode for
+  open-ended coding, larger changes and tools.
+
+One-shot modes use Codex or Claude Code in a temporary directory with
+restricted tools. This depends on your installed CLI and isn't an OS sandbox.
+For a direct request without local provider tools, enable **Direct API**
+and choose a preset with an API model. This uses **separate API billing**.
+The backend needs `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in its environment.
+A failed request never switches providers or billing modes. The default
+time limit is five minutes.
+
+The task is always included. **Inputs** can include every upstream handoff,
+only particular steps or fields, or just the original task. To return
+structured data, add one field per line under **Output fields**, for example
+`brief:string` and `checks:list`. Lists contain strings. You can also use
+`number` and `boolean`. Invalid output fails the step before edits are applied.
+Select a node to see indirect data links in violet and workspace links in teal.
+
+### Share a branch or compare alternatives
+
+- Create a **Worktree** from the project's primary repository, an explicit
+  base branch or another workspace's committed tip. Each tree has a paused
+  owner under the run for inspection and cleanup. Forking excludes dirty edits.
+- Connect two agents to the same tree. Give them separate writable files
+  or folders, such as `src/ui` and `src/api`. Both may read a shared file.
+  Paths are comma or newline separated and relative to the checkout.
+  Forkyard sends the selected readable and writable files to the provider.
+  Check for secrets first. Each snapshot can include up to 128 UTF-8 files
+  totaling 256 KiB. Symlinks and paths beginning with .git or .env are refused.
+- Overlapping writes or a read during a write reserve the paths. **Wait**
+  lets you queue a launch, **Ask** prompts before queuing, and **Deny** blocks
+  queuing. A queued launch runs as soon as the reservation clears. These rules
+  coordinate workflow steps. Outside editors and terminals can still change files.
+- Add a **Join** before reviewing a shared branch. **Checkpoint** stages
+  and commits all changes, including untracked files Git would normally add,
+  after confirmation. Its step name becomes the commit message.
+- For competing implementations, give each its own tree and checkpoint.
+  Connect both to **Compare**. Review the diff summaries and handoffs, then
+  select the branch to pass to a command or merge step. A merge from a
+  comparison or checkpoint stops if the reviewed commit changes. Both
+  branches stay available. **Archive after landing** applies to an idle, clean
+  tree at the landed commit when a merge finishes the run.
+
+### Run with your project
+
+Choose **Run live…** and type a task or copy one from a project to-do.
+**Start run** records the task and a snapshot of the saved workflow.
+Select ready steps to launch them individually. Several can run in parallel.
+
+- **Private worker** creates a worker in a separate worktree. Open the session to
+  review it, then record success or failure and a handoff. An idle session
+  stays pending until you decide. Subsequent agents receive the task, upstream
+  results and branch names. A join collects results and leaves branches separate.
+- **Command** shows the saved command before running it in the project checkout
+  or the selected upstream workspace. Use non-interactive checks that
+  finish on their own. Forkyard uses `/bin/sh` or Windows `cmd.exe` and records
+  the exit status. Command output is discarded.
+- **Approval** waits for a decision. **Merge queue** requires you to select
+  **Enqueue merge** to submit an agent's committed changes. The step tracks
+  the queue through landing or blockage. **Note** records text in this run.
+- If the backend loses track of an attempt, inspect the session, command or
+  queue before confirming failure. Forkyard never relaunches it on its own.
+  Cancelling a run discards late one-shot results. An API request may still
+  complete and incur usage. Sessions, commands and queue
+  jobs already started continue.
+
+### Follow a run
+
+In the project sidebar, each active workflow has a row with a branching icon,
+its name and the task. Click the name to open **Overview**. Select a step
+to see its instructions, branch and handoff, or switch to **Canvas** to
+follow the connections. **Needs outcome** means the workflow is waiting for
+you to record the result. Use **Back** to return from a session to its run.
+
+Expand the arrow beside the run to see its agents and earlier attempts.
+If a step still has the default name **Agent**, the first line of its
+instructions supplies a short label. Give the step an explicit name to
+choose your own label.
+
+Finished or cancelled runs with quiet agents fold into **Past runs**.
+An agent that is still working or needs attention keeps its run visible.
+Folding leaves sessions and worktrees intact. You can still manage individual
+sessions from their menus. The workflow editor's **Runs** menu retains
+the eight most recent runs plus older runs with unarchived agents.
 
 ## Sessions
 
 A session is one agent conversation with its own terminal. Choose **New session**, then pick a project and an agent. For Claude Code and Codex you can also pick a model and effort level.
+
+To keep an agent with its model and effort, choose **Save as preset** under them and give it a name, such as "Opus · medium". Presets then head the dialog: choose one to start with all three at once, or **Custom** to pick them yourself. **Remove** forgets the chosen preset. Settings › General can make a preset the one new sessions start with.
 
 - **Task** is optional. Without one, the agent opens at its prompt.
 - **Session name** is optional. Without one, the agent names the session from your first request.
@@ -34,11 +244,16 @@ Use **⋯ → Split** to see two side by side. Splitting or switching tabs never
 | --- | --- |
 | Turning green ring | Working |
 | Yellow dot | Waiting for you: it finished and you haven't looked yet, it has a question or a permission request, it hit an error, or it is disconnected |
-| No mark | Finished and you have looked, or paused |
+| Blue ring in the sidebar, blue dot on Dashboard | Lounging. The agent has finished and you've read its latest turn. |
+| No mark | Paused or archived |
 
-The dashboard lists the sessions that are **Waiting for you** first, and the macOS Dock badge counts them. **Pause session** sets a finished one aside until something new happens in it.
+The factory floor on **Dashboard** shows one character per active agent. Agents at computers are working. Those by the railing are waiting for you. An agent that asks a question while it keeps working stays at its computer with a question mark. Hover over a character to see the session, project and activity. Click it to open the conversation.
 
-Forkyard has a dark **Night shift** and a light **Day shift**. Choose one in **Settings › View**, where you can also give the sidebar's projects a classic tree with triangles, and turn off the factory floor at the foot of the sidebar.
+When you open a finished session, its yellow dot becomes a blue ring in the sidebar. The agent takes an armchair and the session moves to **Lounging** on the dashboard. Click the seated agent to return to the conversation. When work resumes, the agent goes back to its desk.
+
+The dashboard lists the sessions that are **Waiting for you** first. The macOS Dock badge and the yellow badge on **Dashboard** in the sidebar count them. Both disappear when nobody is waiting. The number in the green ring shows how many agents are working. **Pause session** sets a finished one aside until something new happens in it.
+
+Forkyard has a dark **Night shift** and a light **Day shift**. Choose one in **Settings › View**, where you can also give the sidebar's projects a classic tree with triangles, change the size of the badges on **Dashboard**, and turn off the factory floor at the foot of the sidebar.
 
 ### Archiving and deleting
 
@@ -46,7 +261,7 @@ Forkyard has a dark **Night shift** and a light **Day shift**. Choose one in **S
 
 **Delete session…** permanently removes the session's history and its worktrees, including uncommitted files. It lists them first.
 
-Show archived sessions from the **⋯** menu beside the project list.
+Show archived sessions, or inactive projects, from the filter button above the project list.
 
 ## Worktrees
 
@@ -54,7 +269,7 @@ With **Create a new worktree** on, each session gets a branch named `forkyard/<t
 
 Folders that aren't Git repositories are shared between sessions.
 
-Set a project's usual base branch under **Worktree defaults…** in its menu. **Settings → Worktrees** lists every checkout Forkyard made, its size, and whether it is safe to remove. **Clean up with AI** opens a session that reviews the unused ones with you.
+Set a project's usual base branch under **Worktree defaults…** in its menu. **Settings → Worktrees** lists every checkout Forkyard made, its size, and whether it is safe to remove. Each one is checked as the list loads, so you can remove a worktree as soon as its own check is done, and several in a row. **Clean up with AI** opens a session that reviews the unused ones with you.
 
 ## Questions
 
@@ -73,12 +288,23 @@ You can filter files, mark them as viewed, and switch between unified and split 
 
 ## Todos
 
-Projects and sessions each have a list of todos and notes, and you can attach images to them. From a todo's **⋯** menu:
+Projects and sessions each have a list of todos and notes, and you can attach images to them. Click the line with the yellow **+** at the top of a list to add one: **Enter** adds a todo, and **Add note** keeps what you typed as a note. Point at a todo to show its **⋯** menu, or right-click it. From that menu:
 
-- **Start a session…** opens the new-session form with the todo as its task.
+- **Start a session…** opens the new-session form with the todo as its task. A todo on the project's list moves to the new session's list when the session starts.
 - **Send to session** gives it to an agent that is already running.
 
-Agents can read the lists, and can claim a todo from the project for their own session. Only you can add, complete or delete items.
+You can also drag a todo from a project's list onto one of the project's sessions in the sidebar. The todo moves to that session's list, and its agent is asked to look at it. The session has to be ready for a message. Drop the todo on the project itself to start a new session for it: the new-session form opens as it does from **Start a session…**, so you still choose the agent.
+
+A list can be divided into sections, such as **Infrastructure** or **Urgent**. **Add section** under the list adds one, and each list has its own.
+
+- Drag a todo or a note onto a section's heading, or to a place among its items, to file it there. **Move to section** in the item's **⋯** menu does the same. Dropping an item above the first heading takes it out of every section.
+- Click a heading to fold its section. Each window remembers what it has folded.
+- Drag a heading to move the section with everything in it.
+- The **+** on a heading adds a todo straight into the section. Its **⋯** menu renames or deletes it. Deleting a section keeps its items: they move to the top of the list.
+
+A todo that a session takes from the project leaves its section, because the session's list has sections of its own. If the session is archived before the todo is done, the todo goes back under the section it came from.
+
+Agents can read the lists, including the section each item is under, and can claim a todo from the project for their own session. Only you can add, complete or delete items, and only you change sections.
 
 On macOS, other apps can add todos by opening a link:
 

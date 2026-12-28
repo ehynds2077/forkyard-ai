@@ -27,7 +27,11 @@ await hooks.get('message_update')({ assistantMessageEvent: { type: 'text_delta',
 const streamFile = readdirSync(process.env.FORKYARD_HOOK_DIR).sort().at(-1);
 const streamId = JSON.parse(readFileSync(process.env.FORKYARD_HOOK_DIR + '/' + streamFile)).forkyardMessageId;
 await hooks.get('message_update')({ assistantMessageEvent: { type: 'text_delta', delta: 'Pi' } }, ctx);
-await hooks.get('message_end')({ message: { role: 'assistant', stopReason: 'stop' } });
+await hooks.get('message_end')({ message: { role: 'assistant', stopReason: 'stop', usage: { totalTokens: 420 } } },
+  { getContextUsage: () => ({tokens: 400, contextWindow: 2000}) });
+assert.deepEqual(JSON.parse(readFileSync(process.env.FORKYARD_USAGE_PATH)), {
+  context: {tokens: 400, capacity: 2000, estimated: true, last_request: 420},
+});
 assert(streamId.startsWith('pi-stream:'));
 for (const type of ['agent_start', 'ui_prompt_start', 'ui_prompt_end', 'tool_execution_start', 'tool_execution_update', 'tool_execution_end', 'agent_settled', 'session_shutdown']) {
   assert.equal(await hooks.get(type)({ type, toolCallId: 'call', toolName: 'bash', isError: true }, ctx), undefined, 'Observation must not alter Pi events or approvals');

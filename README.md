@@ -14,7 +14,7 @@
   <a href="docs/architecture.md">Architecture</a>
 </p>
 
-![The dashboard, with the sessions that are waiting for you listed first and the working ones after them](docs/images/dashboard.png)
+![The dashboard factory floor with agents at their desks, waiting for a reply or resting after a finished task](docs/images/dashboard.png)
 
 Forkyard runs the real command-line tools, with your existing logins: **Codex**, **Claude Code**, **OpenCode**, **Pi** and **Antigravity**. It is a native app written in Rust, with no web view.
 
@@ -24,7 +24,11 @@ Forkyard runs the real command-line tools, with your existing logins: **Codex**,
 
 **Questions come to you.** When an agent needs a decision, its session moves to the top of the dashboard. Answer when you're ready, and the agent picks up from there.
 
-![An agent's question, with a box to answer it](docs/images/question.png)
+![Choosing which results the keyboard shortcut should show before sending a reply to the agent](docs/images/question.png)
+
+**Coordinate a workflow.** Give two agents the same brief, compare their results and choose which change to keep. The [workflow editor](docs/guide.md#workflow-editor) lets you try the steps before running them in your project.
+
+![A workflow run with Codex and Claude Code trying two approaches to keyboard search](docs/images/workflow.png)
 
 **Review before you merge.** Compare branches file by file, as you would in a pull request.
 
@@ -32,7 +36,7 @@ Forkyard runs the real command-line tools, with your existing logins: **Codex**,
 
 **Land work in order.** The merge queue merges finished work, runs your tests on the result, pushes it and can deploy it. Conflicts and failing checks go back to the agent that wrote the code.
 
-<p align="center"><img src="docs/images/merge-queue.png" width="620" alt="The merge queue, showing two sessions that shipped"></p>
+![The project's merge queue showing three finished submissions and their commits](docs/images/merge-queue.png)
 
 **And also:**
 
@@ -82,7 +86,7 @@ It installs `/Applications/Forkyard.app` and adds the `forkyard` command to `~/.
 
 ## First session
 
-1. Choose **Add a folder** in the sidebar and pick a Git repository.
+1. Choose **Add a project** in the sidebar. Pick a Git repository, or name a new project.
 2. Press **Command+N** (Ctrl+N on Windows), choose an agent, and describe a task. Leave the task blank to start at the agent's own prompt.
 3. Follow it in the **Agent** tab, then review its work in **Changes**.
 

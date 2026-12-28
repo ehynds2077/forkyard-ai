@@ -28,6 +28,52 @@ fn main() -> anyhow::Result<()> {
     result
 }
 
+/// A session-local status line. Store only the selected numbers, never the
+/// incoming payload (which includes the user's paths and account details).
+fn claude_usage(tee: bool) -> anyhow::Result<()> {
+    use std::io::{Read, Write};
+    const MAX: u64 = 512 * 1024;
+    let mut input = std::io::stdin().lock();
+    let mut bytes = Vec::new();
+    input.by_ref().take(MAX + 1).read_to_end(&mut bytes)?;
+    if tee {
+        // A broken/missing metrics destination or an unrecognized payload
+        // must never suppress the user's own status bar.
+        let mut out = std::io::stdout().lock();
+        // Some status commands don't consume stdin. Still save the numbers
+        // if the downstream command closed the pipe before we could write.
+        if out.write_all(&bytes).is_ok() {
+            let _ = std::io::copy(&mut input, &mut out);
+            let _ = out.flush();
+        }
+    }
+    if bytes.len() > MAX as usize {
+        return Ok(());
+    }
+    let report = forkyard_agents::usage::claude_status(&serde_json::from_slice(&bytes)?);
+    if !tee && let Some(used) = report.context.used_percent() {
+        println!("Context {used:.0}%");
+    }
+    let path =
+        std::path::PathBuf::from(std::env::var_os("FORKYARD_USAGE_PATH").context("No session")?);
+    if report.context.reported() || !report.limits.is_empty() {
+        persist_usage(&path, &report)?;
+    }
+    // Claude omits account limits on startup. Do not erase the last
+    // timestamped account reading on a context-only update.
+    if !report.limits.is_empty() {
+        persist_usage(&path.with_file_name("claude-limits.json"), &report.limits)?;
+    }
+    Ok(())
+}
+
+fn persist_usage(path: &std::path::Path, data: &impl serde::Serialize) -> anyhow::Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("No session folder")?)?;
+    serde_json::to_writer(&mut tmp, data)?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
 fn run() -> anyhow::Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     if arguments.as_slice() == ["--build-info"] {
@@ -35,6 +81,13 @@ fn run() -> anyhow::Result<()> {
             "{}",
             serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "commit": env!("FORKYARD_BUILD_COMMIT"), "branch": env!("FORKYARD_BUILD_BRANCH"), "dirty": env!("FORKYARD_BUILD_DIRTY") == "true", "source_id": env!("FORKYARD_BUILD_SOURCE_ID"), "source_root": env!("FORKYARD_BUILD_SOURCE_ROOT"), "built_at_unix": env!("FORKYARD_BUILD_BUILT_AT")})
         );
+        return Ok(());
+    }
+    if arguments.as_slice() == ["--claude-usage"]
+        || arguments.as_slice() == ["--claude-usage", "--tee"]
+    {
+        // Keep the status command quiet on missing or malformed input.
+        let _ = claude_usage(arguments.len() == 2);
         return Ok(());
     }
     if arguments.first().is_some_and(|s| s == "--hook") {

@@ -35,8 +35,19 @@ pub const TERMINAL_TABS_CAPABILITY: &str = "session_terminal_tabs_v1";
 pub const SESSION_WORKTREE_DELETION_CAPABILITY: &str = "session_worktree_deletion_v1";
 /// Delete a project along with its sessions and their worktrees.
 pub const PROJECT_DELETION_CAPABILITY: &str = "project_deletion_v1";
+/// Change the name Forkyard shows for a project.
+pub const PROJECT_RENAME_CAPABILITY: &str = "project_rename_v1";
+/// Choose the picture shown beside a project's name.
+pub const PROJECT_ICON_CAPABILITY: &str = "project_icon_v1";
+/// Make a new folder and add it as a project.
+pub const PROJECT_CREATION_CAPABILITY: &str = "project_creation_v1";
 pub const WORKTREE_LIST_CAPABILITY: &str = "worktree_list_v1";
+/// Check only the worktrees a viewer names, queue removals, and report the
+/// ones still being removed.
+pub const WORKTREE_INSPECT_CAPABILITY: &str = "worktree_inspect_v1";
 pub const DEFAULT_AGENT_CAPABILITY: &str = "default_agent_v1";
+/// Agents saved with a model and effort, and starting new sessions with one.
+pub const AGENT_PRESETS_CAPABILITY: &str = "agent_presets_v1";
 /// Read and edit the instructions agents start with.
 pub const INSTRUCTIONS_CAPABILITY: &str = "agent_instructions_v1";
 /// Viewers mark a stopped session as seen once the user has looked at it.
@@ -50,6 +61,12 @@ pub const SCREENSHOT_INPUT_CAPABILITY: &str = "viewer_screenshot_input_v1";
 pub const TODOS_CAPABILITY: &str = "todos_v1";
 /// Put todos and notes in order, and attach images to them.
 pub const TODO_IMAGES_AND_ORDER_CAPABILITY: &str = "todo_images_and_order_v1";
+/// The user gives a session a todo from its project's list.
+pub const TODO_ASSIGNMENT_CAPABILITY: &str = "todo_assignment_v1";
+/// A session is started for a todo, and has it from the start.
+pub const TODO_NEW_SESSION_CAPABILITY: &str = "todo_new_session_v1";
+/// A list's todos and notes are filed under sections the user names.
+pub const TODO_SECTIONS_CAPABILITY: &str = "todo_sections_v1";
 /// Change the branch a project's merge queue lands on.
 pub const MERGE_TARGET_CAPABILITY: &str = "merge_target_v1";
 /// A project's saved commands, and running one in a session.
@@ -114,6 +131,22 @@ impl TodoImageChanges {
     }
 }
 
+/// The picture to show beside a project's name.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewProjectIcon {
+    Automatic,
+    Hidden,
+    /// An image in the project's folders.
+    File(PathBuf),
+    /// A PNG for the backend to keep. It is sent for the reason a
+    /// [`NewTodoImage`] is.
+    Image(#[serde(with = "base64_bytes")] Vec<u8>),
+}
+
+/// Viewers send an icon scaled down, so it is never near this.
+pub const MAX_PROJECT_ICON_BYTES: usize = 1024 * 1024;
+
 mod base64_bytes {
     use base64::{Engine, prelude::BASE64_STANDARD};
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
@@ -146,6 +179,12 @@ pub enum Command {
         path: PathBuf,
         name: String,
     },
+    /// Make the folder `path`, which must not exist yet, with a Git repository
+    /// in it, and add it as a project.
+    CreateProject {
+        path: PathBuf,
+        name: String,
+    },
     AddFolder {
         project: ProjectId,
         path: PathBuf,
@@ -158,6 +197,15 @@ pub enum Command {
     ProjectActive {
         project: ProjectId,
         active: bool,
+    },
+    /// Change the name Forkyard shows for a project. Its folders keep theirs.
+    RenameProject {
+        project: ProjectId,
+        name: String,
+    },
+    SetProjectIcon {
+        project: ProjectId,
+        icon: NewProjectIcon,
     },
     /// What deleting a project would do to its sessions' managed worktrees.
     PreviewProjectDeletion(ProjectId),
@@ -194,6 +242,7 @@ pub enum Command {
         id: Uuid,
         error: Option<String>,
     },
+    Workflow(Box<forkyard_core::workflow::Change>),
     CreateSession(SessionRequest),
     EnsureManagerProject,
     ImportConversation {
@@ -252,6 +301,11 @@ pub enum Command {
     },
     Worktrees,
     ListWorktrees,
+    /// Check only these worktrees. The answer leaves out any that is no longer
+    /// registered or is being removed.
+    InspectWorktrees {
+        worktrees: Vec<worktrees::WorktreeRef>,
+    },
     RemoveWorktree {
         path: PathBuf,
         #[serde(default)]
@@ -291,6 +345,9 @@ pub enum Command {
         details: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<NewTodoImage>,
+        /// The section of the list to file it under. With none, it is in no section.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<Uuid>,
     },
     EditTodo {
         todo: Uuid,
@@ -309,6 +366,38 @@ pub enum Command {
         done: bool,
     },
     DeleteTodo(Uuid),
+    /// File a todo or a note under a section of its list, or under none, in
+    /// front of another item filed there or after them all.
+    PlaceTodo {
+        todo: Uuid,
+        section: Option<Uuid>,
+        before: Option<Uuid>,
+    },
+    /// Add a section after those a project's or a session's list has.
+    AddTodoSection {
+        owner: forkyard_core::TodoOwner,
+        name: String,
+    },
+    RenameTodoSection {
+        section: Uuid,
+        name: String,
+    },
+    /// Put a section in front of another on its list, or last.
+    MoveTodoSection {
+        section: Uuid,
+        before: Option<Uuid>,
+    },
+    /// Take a section off its list. What was filed under it stays on the list.
+    DeleteTodoSection(Uuid),
+    /// Move a todo from its project's list to a session's, and send the
+    /// session's agent `text` about it. The todo stays where it is unless the
+    /// message was sent.
+    AssignTodo {
+        todo: Uuid,
+        session: SessionId,
+        text: String,
+        generation: Option<Uuid>,
+    },
     /// Replace a project's saved commands, in the order they are listed.
     ProjectCommands {
         project: ProjectId,
@@ -333,8 +422,14 @@ pub enum Command {
     /// Set or clear the preferred agent. Include the worktree choice only if it was edited too.
     SessionDefaults {
         provider: Option<forkyard_core::Provider>,
+        /// A saved preset to prefer, by name. Its agent takes the place of
+        /// `provider`, which a backend without presets is left with.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset: Option<String>,
         worktree: Option<bool>,
     },
+    /// Replace the saved agent presets with these, in their order.
+    AgentPresets(Vec<forkyard_core::AgentPreset>),
     Instructions,
     /// Replace one of the instruction texts, named by its id. `previous` is the
     /// text being edited.
@@ -410,17 +505,23 @@ pub struct SessionRequest {
     #[serde(default)]
     pub base_branch: Option<String>,
     pub parent: Option<SessionId>,
+    /// A todo on the project's list that the session is started for. It moves
+    /// to the session's list, or the session is not created.
+    #[serde(default)]
+    pub todo: Option<Uuid>,
 }
 
 impl Command {
     pub fn response_timeout(&self) -> std::time::Duration {
         // A detailed inspection can still be walking large checkouts after the
         // viewer receives the quick listing. Let that background request finish.
-        std::time::Duration::from_secs(if matches!(self, Self::Worktrees) {
-            300
-        } else {
-            30
-        })
+        std::time::Duration::from_secs(
+            if matches!(self, Self::Worktrees | Self::InspectWorktrees { .. }) {
+                300
+            } else {
+                30
+            },
+        )
     }
 }
 
@@ -473,6 +574,10 @@ pub struct Snapshot {
     pub default_worktree: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_provider: Option<forkyard_core::Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_presets: Vec<forkyard_core::AgentPreset>,
     pub companion_enabled: bool,
     pub pairing: Value,
     pub notice: Option<String>,

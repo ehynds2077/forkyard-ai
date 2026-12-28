@@ -43,6 +43,7 @@ fn block(job: &mut IntegrationJob, reason: String) {
     job.status = IntegrationStatus::Blocked;
     job.last_error = Some(reason);
     if let Some(work) = job.merge.as_mut() {
+        work.state_since = steps::now();
         work.next_poll = 0;
     }
 }
@@ -83,6 +84,14 @@ fn source_prompt(job: &IntegrationJob, repair: &MergeRepair, check: &str) -> Str
 
 impl Controller {
     pub(crate) fn enqueue_merge(&mut self, actor: SessionId, summary: String) -> Result<Value> {
+        self.enqueue_merge_at(actor, summary, None)
+    }
+    pub(crate) fn enqueue_merge_at(
+        &mut self,
+        actor: SessionId,
+        summary: String,
+        reviewed: Option<&str>,
+    ) -> Result<Value> {
         let session = self.workspace.session(actor)?;
         ensure!(
             session.kind == SessionKind::Agent
@@ -132,6 +141,16 @@ impl Controller {
         let project_id = project.id;
         let ready = project.merge_agent.ready().err().map(|e| format!("{e:#}"));
         let source_commit = first.commit.clone();
+        if let Some(expected) = reviewed {
+            ensure!(
+                sources.len() == 1,
+                "Only the primary repository was reviewed. Submit multi-folder changes from the session."
+            );
+            ensure!(
+                source_commit == expected,
+                "The branch changed since review. Review the new commit before submitting."
+            );
+        }
         if let Some(existing) = self.workspace.integrations.iter().rev().find(|j| {
             j.session_id == actor
                 && j.status != IntegrationStatus::Superseded
@@ -177,12 +196,14 @@ impl Controller {
             })
             .cloned()
             .collect();
+        let now = steps::now();
         let result = self.commit(|state| {
             for old in &replaced {
                 let job = merge_job(state, old.id)?;
                 job.status = IntegrationStatus::Superseded;
                 job.last_error = None;
                 let work = job.merge.as_mut().unwrap();
+                work.state_since = now;
                 work.repair = None;
                 work.result = Some(format!(
                     "Replaced by a newer submission ({})",
@@ -199,6 +220,7 @@ impl Controller {
                 merge: Some(MergeWork {
                     sources: sources.clone(),
                     summary,
+                    state_since: now,
                     agent: None,
                     result: None,
                     progress: vec![],
@@ -436,6 +458,7 @@ impl Controller {
             work.repair_attempts = 0;
             work.next_poll = 0;
             work.step = String::new();
+            work.state_since = steps::now();
             job.status = IntegrationStatus::Queued;
             Ok(())
         })?;
@@ -456,6 +479,7 @@ impl Controller {
             );
             job.status = IntegrationStatus::Superseded;
             let work = job.merge.as_mut().context("Legacy integration")?;
+            work.state_since = steps::now();
             work.repair = None;
             work.result = Some("Removed from the queue without landing".into());
             Ok(work.sources.clone())
@@ -944,6 +968,7 @@ impl Controller {
                 saved.status = IntegrationStatus::Preparing;
                 saved.last_error = None;
                 let work = saved.merge.as_mut().unwrap();
+                work.state_since = now;
                 work.policy = Some(policy);
                 work.step = "Starting".into();
                 Ok(())

@@ -110,6 +110,7 @@ impl Fixture {
                     local_branch: Some("main".into()),
                 }],
                 summary: "Feature".into(),
+                state_since: 0,
                 agent: None,
                 result: None,
                 progress: vec![],

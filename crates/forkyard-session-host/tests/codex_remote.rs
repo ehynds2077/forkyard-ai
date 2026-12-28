@@ -125,6 +125,12 @@ trust_level = "trusted"
         .unwrap();
     wait(&mut runtime, id, ChatPhase::Ready);
     assert!(runtime.consoles[&id].is_alive());
+    let server_pid = runtime
+        .chat_state(id)
+        .unwrap()
+        .server_pid
+        .expect("Codex process ID");
+    assert_ne!(Some(server_pid), runtime.consoles[&id].process_id);
     // Empty sessions retain a working terminal; no synthetic turn is submitted.
     assert!(!root.join("model-requests.jsonl").exists());
     runtime.consoles[&id]
@@ -150,6 +156,13 @@ trust_level = "trusted"
             .unwrap()
             .contains(r#"\"B\""#)
     );
+    let state = runtime.chat_state(id).unwrap();
+    let usage = state
+        .usage
+        .expect("live token report for the attached conversation");
+    assert_eq!(usage.tokens, Some(2));
+    assert!(usage.total.is_some_and(|total| total >= 2));
+    assert!(usage.capacity.is_some_and(|capacity| capacity > 0));
     let thread = runtime
         .history(id)
         .unwrap()
@@ -164,6 +177,21 @@ trust_level = "trusted"
         .expect("persisted conversation ID");
     runtime.send_message(id, "Ask another question.").unwrap();
     wait(&mut runtime, id, ChatPhase::NeedsInput);
+    // The metadata connection can receive the question before the TUI draws it.
+    // Wait for the prompt before sending a key to the real terminal.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        runtime.drain();
+        let screen = runtime.consoles[&id].state.lock().unwrap().contents();
+        if screen.contains("Which option?") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Missing question on screen: {screen}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // Answer in the real TUI. Forkyard must clear the same native request.
     runtime.consoles[&id].write(b"\r").unwrap();
     wait(&mut runtime, id, ChatPhase::Ready);

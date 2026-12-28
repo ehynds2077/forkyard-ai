@@ -124,6 +124,33 @@ pub fn exchange_typed<T: serde::de::DeserializeOwned>(
             "Update the Forkyard backend to delete projects"
         );
     }
+    if matches!(command, Command::RenameProject { .. }) {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == PROJECT_RENAME_CAPABILITY),
+            "Update the Forkyard backend to rename projects"
+        );
+    }
+    if matches!(command, Command::SetProjectIcon { .. }) {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == PROJECT_ICON_CAPABILITY),
+            "Update the Forkyard backend to choose project icons"
+        );
+    }
+    if matches!(command, Command::CreateProject { .. }) {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == PROJECT_CREATION_CAPABILITY),
+            "Update the Forkyard backend to create projects"
+        );
+    }
     if matches!(command, Command::MarkSeen(_)) {
         ensure!(
             endpoint
@@ -160,6 +187,43 @@ pub fn exchange_typed<T: serde::de::DeserializeOwned>(
             "Update the Forkyard backend to attach images to todos or change their order"
         );
     }
+    if matches!(command, Command::AssignTodo { .. }) {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == TODO_ASSIGNMENT_CAPABILITY),
+            "Update the Forkyard backend to give a todo to a session"
+        );
+    }
+    // An older backend would add the todo and leave it out of the section.
+    if match &command {
+        Command::AddTodo { section, .. } => section.is_some(),
+        Command::PlaceTodo { .. }
+        | Command::AddTodoSection { .. }
+        | Command::RenameTodoSection { .. }
+        | Command::MoveTodoSection { .. }
+        | Command::DeleteTodoSection(_) => true,
+        _ => false,
+    } {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == TODO_SECTIONS_CAPABILITY),
+            "Update the Forkyard backend to put todos in sections"
+        );
+    }
+    // An older backend would start the session and leave the todo where it is.
+    if matches!(&command, Command::CreateSession(request) if request.todo.is_some()) {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == TODO_NEW_SESSION_CAPABILITY),
+            "Update the Forkyard backend to start a session with a todo"
+        );
+    }
     if matches!(
         command,
         Command::ProjectCommands { .. } | Command::RunCommand { .. }
@@ -179,6 +243,15 @@ pub fn exchange_typed<T: serde::de::DeserializeOwned>(
                 .iter()
                 .any(|c| c == MERGE_TARGET_CAPABILITY),
             "Update the Forkyard backend to change a project's target branch"
+        );
+    }
+    if matches!(command, Command::AgentPresets(_)) {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == AGENT_PRESETS_CAPABILITY),
+            "Update the Forkyard backend to save agent presets"
         );
     }
     if matches!(command, Command::SessionDefaults { .. }) {
@@ -237,16 +310,15 @@ pub fn exchange_typed<T: serde::de::DeserializeOwned>(
             "Update the Forkyard backend to view Git comparisons for the selected projects"
         );
     }
-    // Older backends return the same Inventory with all inspections complete.
-    let command = if matches!(command, Command::ListWorktrees)
-        && !endpoint
-            .capabilities
-            .iter()
-            .any(|c| c == WORKTREE_LIST_CAPABILITY)
-    {
-        Command::Worktrees
-    } else {
-        command
+    // Older backends return the same Inventory with all inspections complete,
+    // which also answers for the worktrees a viewer asks about by name.
+    let supports = |capability: &str| endpoint.capabilities.iter().any(|c| c == capability);
+    let command = match command {
+        Command::ListWorktrees if !supports(WORKTREE_LIST_CAPABILITY) => Command::Worktrees,
+        Command::InspectWorktrees { .. } if !supports(WORKTREE_INSPECT_CAPABILITY) => {
+            Command::Worktrees
+        }
+        command => command,
     };
     let mut stream = TcpStream::connect_timeout(&endpoint.address, Duration::from_secs(1))
         .context("Forkyard backend is unavailable")?;

@@ -2,7 +2,7 @@ use eframe::egui;
 use forkyard_protocol::backend::worktrees::Entry;
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::mpsc,
 };
@@ -12,14 +12,19 @@ use walkdir::WalkDir;
 #[derive(Default)]
 pub(super) struct DiskUsage {
     sizes: HashMap<PathBuf, Option<u64>>,
+    /// Sizes to measure again. The last one stays on show until then.
+    stale: HashSet<PathBuf>,
     updates: Option<mpsc::Receiver<(PathBuf, Option<u64>)>>,
-    discard_pending: bool,
 }
 
 impl DiskUsage {
-    pub(super) fn invalidate(&mut self) {
-        self.sizes.clear();
-        self.discard_pending = self.measuring();
+    pub(super) fn remeasure(&mut self) {
+        self.stale = self.sizes.keys().cloned().collect();
+    }
+
+    pub(super) fn forget(&mut self, path: &Path) {
+        self.sizes.remove(path);
+        self.stale.remove(path);
     }
 
     // Schedule from the current filter so a tab change or refresh never starts
@@ -33,10 +38,10 @@ impl DiskUsage {
         if self.measuring() {
             return true;
         }
-        let Some(entry) = entries
-            .iter()
-            .find(|e| (all || e.archived || e.orphaned) && !self.sizes.contains_key(&e.path))
-        else {
+        let Some(entry) = entries.iter().find(|e| {
+            (all || e.archived || e.orphaned)
+                && (!self.sizes.contains_key(&e.path) || self.stale.contains(&e.path))
+        }) else {
             return false;
         };
         let path = entry.path.clone();
@@ -60,14 +65,14 @@ impl DiskUsage {
             return false;
         };
         match updates.try_recv() {
-            Ok((path, size)) if !self.discard_pending => {
+            Ok((path, size)) => {
+                self.stale.remove(&path);
                 self.sizes.insert(path, size);
             }
             Err(mpsc::TryRecvError::Empty) => return false,
-            _ => {}
+            Err(mpsc::TryRecvError::Disconnected) => {}
         }
         self.updates = None;
-        self.discard_pending = false;
         true
     }
 
@@ -99,7 +104,7 @@ impl DiskUsage {
     }
 }
 
-fn allocated_bytes(path: &Path) -> Option<u64> {
+pub(crate) fn allocated_bytes(path: &Path) -> Option<u64> {
     let root = path.symlink_metadata().ok()?;
     if !root.is_dir() {
         return None;

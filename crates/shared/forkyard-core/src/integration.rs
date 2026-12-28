@@ -53,6 +53,10 @@ pub struct MergeSource {
 pub struct MergeWork {
     pub sources: Vec<MergeSource>,
     pub summary: String,
+    /// Unix seconds when this item entered the queue, began running, blocked
+    /// or finished. All steps of one run share a start time. Zero on old items.
+    #[serde(default)]
+    pub state_since: u64,
     /// Temporary repair agent, used only when the source session cannot repair.
     pub agent: Option<SessionId>,
     pub result: Option<String>,
@@ -176,12 +180,7 @@ impl Default for MergeAgentSettings {
 impl MergeAgentSettings {
     /// What the repair agent is started with, or `None` to leave its defaults.
     pub fn options(&self) -> Option<ModelOptions> {
-        let chosen = |value: &str| (!value.is_empty()).then(|| value.to_owned());
-        let options = ModelOptions {
-            model: chosen(&self.model),
-            reasoning_effort: chosen(&self.reasoning_effort),
-        };
-        (options != ModelOptions::default()).then_some(options)
+        ModelOptions::named(&self.model, &self.reasoning_effort)
     }
 
     /// Settings can be saved incomplete; `ready` gates whether the queue may run.
@@ -228,6 +227,22 @@ pub struct IntegrationJob {
 }
 
 impl Workspace {
+    /// Project submissions in queue order, excluding legacy integration jobs.
+    pub fn merge_queue(
+        &self,
+        project: ProjectId,
+    ) -> impl DoubleEndedIterator<Item = &IntegrationJob> {
+        self.integrations
+            .iter()
+            .filter(move |job| job.project_id == project && job.merge.is_some())
+    }
+
+    pub fn pending_merges(&self, project: ProjectId) -> usize {
+        self.merge_queue(project)
+            .filter(|job| !job.status.is_closed())
+            .count()
+    }
+
     pub fn enqueue_integration(
         &mut self,
         id: SessionId,
