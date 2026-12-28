@@ -1,0 +1,290 @@
+---
+import headphones from "../../../assets/agents/headphones.png";
+import glasses from "../../../assets/agents/sunglasses.png";
+import beanie from "../../../assets/agents/propeller-beanie.png";
+
+const jobs = [
+  { agent: "Codex", task: "Search field", sprite: headphones, color: "#71e3c7" },
+  { agent: "Claude Code", task: "Keyboard shortcut", sprite: glasses, color: "#ffce80" },
+  { agent: "Pi", task: "Search tests", sprite: beanie, color: "#acbaff" },
+];
+---
+
+<section id="how-it-works" aria-labelledby="how">
+  <div>
+    <h2 id="how">How it works</h2>
+    <ol role="list">
+      <li>
+        <h3>Split up a feature.</h3>
+        <p>Open a Git repo and start a session for each task. One agent can build search while another adds shortcuts. Each gets its own branch and worktree.</p>
+      </li>
+      <li>
+        <h3>Make the calls.</h3>
+        <p>When an agent needs a decision, its question comes to the top of your dashboard. Pick a reply or write your own. The other agents keep going.</p>
+      </li>
+      <li>
+        <h3>Review and merge.</h3>
+        <p>Read each diff and queue the changes you want. Forkyard merges them one at a time, running your project’s checks before each push.</p>
+      </li>
+    </ol>
+  </div>
+
+  <div class="demo" id="demo" tabindex="-1" role="group" aria-label="Interactive example of building project search">
+    <div class="floor" aria-hidden="true">
+      {jobs.map(({ sprite, color }) => (
+        <div class="bay" style={`--screen: ${color}`}>
+          <svg viewBox="0 0 84 50" shape-rendering="crispEdges">
+            <path fill="#2a3a52" d="M0 0h84v50H0z"/>
+            <path fill="#181e32" d="M1 2h81v47H1z"/>
+            <path fill="#414979" d="M5 7h73v26H5z"/>
+            <path fill="#806493" d="M5 19h73v14H5z"/>
+            <path fill="#263149" d="M5 33V17h8v-4h6v9h7v-6h10v6h12v-5h7v6h5V13h10v7h8v13z"/>
+            <path fill="#ffbe7e" d="M7 19h2v1H7zm7-3h3v2h-3zm14 3h2v2h-2zm4 0h2v2h-2zm18 1h3v1h-3zm12-4h2v2h-2zm10 7h2v2h-2z"/>
+            <path fill="#1d273d" d="M21 6h2v27h-2zM56 6h2v27h-2zM4 25h75v2H4zM4 12h75v1H4z"/>
+            <path fill="#607684" d="M39 1h2v5h4v2h2v2H33V8h2V6h4z"/>
+            <path fill="#fff0b3" d="M34 10h12v1H34z"/>
+            <path fill="#fff0b3" opacity=".08" d="M34 11h12l13 29H20z"/>
+            <path fill="#566e80" d="M4 46h75v2H4zM12 34h58v2H12zM18 36h2v10h-2zM64 36h2v10h-2z"/>
+            <path fill="#334b61" d="M12 36h58v3H12zM5 30h6v16H5zM72 26h9v20h-9z"/>
+            <path fill="#ffbd5a" d="M74 29h3v1h-3zm0 4h3v1h-3zM6 32h3v1H6z"/>
+            <path fill="#8aa1ac" d="M16 21h19v11H16zM24 32h3v2h-3zM39 33h14v1H39z"/>
+            <path fill="#102235" d="M17 22h17v9H17z"/>
+            <path class="code" fill="var(--screen)" d="M19 24h10v1H19zM21 26h11v1H21zM21 28h5v1h-5z"/>
+            <path class="cursor" fill="var(--screen)" d="M27 28h2v1h-2z"/>
+            <path fill="#d48463" d="M61 30h5v4h-5zM66 31h2v2h-2z"/>
+            <path fill="#ffc14b" d="M4 46h5l-2 2H2zM12 46h5l-2 2h-5zM20 46h5l-2 2h-5z"/>
+          </svg>
+          <img class="agent" src={sprite.src} width={sprite.width} height={sprite.height} alt=""/>
+        </div>
+      ))}
+    </div>
+
+    <div class="jobs">
+      {jobs.map(({ agent, task }) => (
+        <div class="job"><strong>{agent}</strong><span>{task}</span><span class="status">Ready</span></div>
+      ))}
+    </div>
+    <div class="controls" hidden>
+      <p role="status" tabindex="-1"></p>
+      <div class="actions"></div>
+    </div>
+  </div>
+</section>
+
+<script>
+  const demo = document.querySelector<HTMLElement>(".demo")!;
+  const controls = demo.querySelector<HTMLElement>(".controls")!;
+  const prompt = controls.querySelector("p")!;
+  const actions = controls.querySelector(".actions")!;
+  const statuses = demo.querySelectorAll<HTMLElement>(".status");
+  const steps = document.querySelectorAll("#how-it-works li");
+  const shortcut = demo.querySelector(".job:nth-child(2) span")!;
+  const bays = demo.querySelectorAll<HTMLElement>(".bay");
+
+  function status(index: number, state: string) {
+    const label = statuses[index];
+    label.textContent = state;
+    label.dataset.state = bays[index].dataset.state = state;
+  }
+
+  function show(step: number, text: string, states: string[], options: Record<string, () => void>) {
+    const focused = controls.contains(document.activeElement);
+    steps.forEach((item, i) => item.classList.toggle("current", i === step));
+    states.forEach((state, i) => status(i, state));
+    prompt.textContent = text;
+    actions.replaceChildren();
+    for (const [label, run] of Object.entries(options)) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.addEventListener("click", run);
+      actions.append(button);
+    }
+    if (focused) (actions.querySelector("button") ?? prompt).focus({ preventScroll: true });
+    controls.hidden = false;
+  }
+
+  function start() {
+    shortcut.textContent = "Keyboard shortcut";
+    show(0, "In this demo, you’ll add search to a project list.", ["Ready", "Ready", "Ready"], {
+      "Start three agents": ask,
+    });
+  }
+  function ask() {
+    shortcut.textContent = "Keyboard shortcut";
+    show(1, "Claude Code asks which shortcut should open search.", ["Working", "Question", "Working"], {
+      "Use ⌘ K": () => review("⌘ K"),
+      "Use ⌘ F": () => review("⌘ F"),
+    });
+  }
+  function review(keys: string) {
+    shortcut.textContent = keys + " shortcut";
+    show(2, "All three changes are ready. Merge them in order?", ["Review", "Review", "Review"], {
+      "Queue changes": () => merge(keys),
+      "Change shortcut": ask,
+    });
+  }
+  async function merge(keys: string) {
+    show(2, "Checking each change against the latest main…", ["Queued", "Queued", "Queued"], {});
+    for (const index of statuses.keys()) {
+      status(index, "Checking");
+      await new Promise(resolve => setTimeout(resolve, 650));
+      status(index, "Merged");
+    }
+    show(3, `Checks passed. ${keys} now opens project search.`, ["Merged", "Merged", "Merged"], {
+      "Run again": start,
+    });
+  }
+  start();
+  document.querySelector<HTMLAnchorElement>(".try")!.hidden = false;
+</script>
+
+<style>
+  #how-it-works {
+    width: min(1064px, 90%);
+    margin: 70px auto 100px;
+    padding-top: 92px;
+    border-top: 1px solid var(--rule);
+    display: grid;
+    grid-template-columns: 4fr 5fr;
+    align-items: center;
+    gap: clamp(36px, 6vw, 92px);
+    text-align: left;
+  }
+  ol { padding: 0; margin: 36px 0 0; list-style: none; }
+  li {
+    counter-increment: step;
+    position: relative;
+    padding: 0 0 26px 48px;
+  }
+  li:last-child { padding-bottom: 0; }
+  li:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    top: 34px;
+    bottom: 4px;
+    left: 15px;
+    border-left: 2px dashed #404867;
+  }
+  li::after {
+    content: counter(step);
+    position: absolute;
+    display: grid;
+    place-content: center;
+    inset: 0 auto auto 0;
+    width: 32px;
+    height: 30px;
+    background: #273155;
+    color: #d3dcff;
+    font-weight: 700;
+    clip-path: polygon(0 4px,4px 4px,4px 0,calc(100% - 4px) 0,calc(100% - 4px) 4px,100% 4px,100% calc(100% - 4px),calc(100% - 4px) calc(100% - 4px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 4px),0 calc(100% - 4px));
+  }
+  li.current::after { color: var(--night); background: var(--gold); }
+  h3 { margin: 0 0 6px; font-size: 21px; line-height: 1.4; letter-spacing: -.018em; }
+  li p { color: var(--soft); }
+
+  .demo {
+    scroll-margin-top: clamp(20px, 50vh - 220px, 220px);
+    outline-offset: 6px;
+    border: 1px solid #47537a;
+    border-radius: 14px;
+    background: #141d37;
+    box-shadow: 0 0 0 5px #6571971c, 0 24px 50px -18px #020517aa;
+    overflow: hidden;
+  }
+  .floor { display: flex; }
+  .bay { position: relative; flex: 1; }
+  .bay svg { display: block; width: 100%; }
+  .bay img {
+    position: absolute;
+    height: 29%;
+    width: auto;
+    bottom: 34%;
+    left: 56%;
+    translate: -50% 0;
+  }
+  .bay[data-state="Question"]::after {
+    content: "?";
+    background: var(--gold);
+    box-shadow: 0 0 0 3px var(--night);
+    color: var(--night);
+    font: bold clamp(14px, 1.5vw, 20px)/1.2 monospace;
+    text-align: center;
+    width: 1.2em;
+    position: absolute;
+    left: 69%;
+    top: 12%;
+  }
+  .bay[data-state="Question"] .code { opacity: .35; }
+  .bay[data-state="Merged"] .code { fill: #80ecc7; }
+  .jobs { padding: 6px 5%; }
+  .job {
+    display: grid;
+    grid-template-columns: 30% 1fr auto;
+    align-items: center;
+    gap: 4px;
+    padding: 16px 0;
+    font-size: 16px;
+    color: var(--soft);
+  }
+  .job + .job { border-top: 1px solid #ffffff15; }
+  .status { font-size: .88em; font-weight: 550; }
+  .status::before {
+    content: "";
+    display: inline-block;
+    width: .52em;
+    height: .52em;
+    margin: 0 .55em .07em 0;
+    background: currentColor;
+  }
+  .status:is([data-state="Working"], [data-state="Checking"]) { color: #9acaff; }
+  .status:is([data-state="Question"], [data-state="Review"]) { color: var(--gold); }
+  .status[data-state="Merged"] { color: #80ecc7; }
+  .controls {
+    background: #1c2848;
+    padding: 24px 15px;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .controls p { outline: none; }
+  .actions { display: flex; justify-content: center; gap: 10px; margin-top: 18px; min-height: 44px; }
+  .actions :global(button) {
+    border: none;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 640;
+    padding: 8px 16px;
+    background: var(--gold);
+    color: var(--night);
+  }
+  .actions :global(button:hover) { background: #ffdf74; }
+  .actions :global(button + button) { background: #34446b; color: white; }
+  .actions :global(button + button:hover) { background: #445685; }
+  @media (prefers-reduced-motion: no-preference) {
+    .bay .cursor { animation: blink 1.2s steps(1) infinite; }
+    .bay:nth-child(2) .cursor { animation-delay: -.4s; }
+    .bay:nth-child(3) .cursor { animation-delay: -.8s; }
+    .bay[data-state="Working"] img { animation: typing .5s steps(2) infinite; }
+    .bay[data-state="Working"]:last-child img { animation-duration: .7s; }
+    .bay[data-state="Working"] .code { animation: input 1.5s steps(4) infinite; }
+    .bay[data-state="Merged"] img { animation: hop .45s steps(4); }
+    .bay[data-state="Question"]::after { animation: hop 1.5s steps(4) infinite; }
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  @keyframes input { from { clip-path: inset(0 0 52%); } to { clip-path: inset(0 0 38%); } }
+  @keyframes typing { 50% { transform: translateY(8%); } }
+  @keyframes hop { 25% { transform: translateY(-25%); } 50% { transform: translateY(0); } }
+  @media (max-width: 960px) {
+    #how-it-works { grid-template-columns: 1fr; max-width: 575px; padding-top: 64px; margin-block: 36px 68px; }
+    h2 { text-align: center; }
+  }
+  @media (max-width: 510px) {
+    .job { font-size: 14px; padding: 12px 0; }
+    .actions :global(button) { padding: 8px 12px; font-size: 14px; }
+    .controls { font-size: 15px; }
+  }
+  @media (max-width: 400px) {
+    .job { font-size: 12px; }
+    .jobs { padding-inline: 3%; }
+    .actions :global(button) { font-size: 13px; padding: 8px; }
+  }
+</style>

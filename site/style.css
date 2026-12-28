@@ -20,6 +20,7 @@
 body, h1, h2, p { margin: 0; }
 body { text-align: center; }
 a { color: inherit; text-decoration: none; }
+button { color: inherit; font: inherit; cursor: pointer; }
 a:focus-visible, button:focus-visible { outline: 3px solid white; outline-offset: 5px; }
 img { display: block; }
 p { text-wrap: pretty; }
@@ -31,13 +32,14 @@ strong { color: white; font-weight: 600; }
   padding: 0 20px 78px;
 }
 
-.intro::before {
-  content: "";
+.skyline {
   position: absolute;
   z-index: -1;
   inset: 0 0 -280px;
-  background: url(./skyline.svg) center / 100% 100% no-repeat;
+  overflow: hidden;
+  pointer-events: none;
 }
+.skyline svg { width: 100%; height: 100%; }
 
 header, footer, nav, .brand, .github, .button, .downloads {
   display: flex;
@@ -69,6 +71,18 @@ nav a:hover, .details a:hover { color: var(--gold); }
   border-radius: 9px;
   background: #ffffff08;
 }
+.motion {
+  margin-left: -20px;
+  border: 1px solid #ffffff38;
+  padding: 11px;
+  background: #ffffff08;
+  border-radius: 9px;
+  color: var(--soft);
+}
+.motion:hover { color: var(--gold); border-color: currentColor; }
+.motion svg { display: block; }
+.motion .play, .paused .motion .pause { display: none; }
+.paused .motion .play { display: block; }
 
 .moon {
   position: absolute;
@@ -88,7 +102,7 @@ h1 {
 }
 
 .summary {
-  max-width: 620px;
+  max-width: 600px;
   margin: 21px auto 26px;
   color: #e1e6ff;
   font-size: clamp(18px, 1.45vw, 20px);
@@ -97,6 +111,22 @@ h1 {
   text-wrap: balance;
 }
 
+.hero-actions, .try:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.try {
+  border-radius: 11px;
+  border: 1px solid #ffffff5c;
+  background: #191d4380;
+  gap: 9px;
+  font-weight: 600;
+  padding: 14px 20px;
+}
+.try:hover { background: #191d43bf; }
+.try svg { color: var(--gold); }
 .button {
   display: inline-flex;
   justify-content: center;
@@ -121,7 +151,7 @@ h1 {
 }
 .platforms span::before { content: "· "; }
 
-#tour, #download { scroll-margin-top: 22px; }
+#tour, #download, #how-it-works { scroll-margin-top: 22px; }
 #tour {
   position: relative;
   width: min(76%, 1064px);
@@ -129,9 +159,22 @@ h1 {
 }
 .stage { position: relative; }
 .agent { image-rendering: pixelated; }
-.stage .agent { position: absolute; bottom: 100%; }
-.left { left: 17%; }
-.right { right: 17%; }
+.walker {
+  font-size: 5px;
+  position: absolute;
+  bottom: 100%;
+  pointer-events: none;
+}
+.left { left: 16%; width: 14em; color: #598bff; }
+.right { right: 16%; width: 10em; color: #adcaff; }
+.walker img { width: 100%; height: auto; }
+.walker svg {
+  position: absolute;
+  left: calc(50% - 3.2em);
+  bottom: calc(100% + 1.5em);
+  width: 6.4em;
+  opacity: 0;
+}
 
 .preview {
   position: relative;
@@ -191,7 +234,7 @@ h2 {
   margin-top: 72px;
   padding: 86px 24px 105px;
 }
-#download img { margin: 0 auto 25px; }
+.beanie { width: 48px; margin: 0 auto 25px; position: relative; }
 .downloads { margin: 34px 0 26px; justify-content: center; gap: 16px; }
 .secondary { background: #2a3355; color: white; box-shadow: inset 0 1px #ffffff3b, 0 3px #1e2545; }
 .secondary:hover { background: #3a456d; }
@@ -208,42 +251,54 @@ footer a { font-size: 14px; }
 
 @media (max-width: 1100px) {
   header { max-width: 94%; }
-  .intro::before { bottom: -222px; }
+  .skyline { bottom: -222px; }
   .summary { max-width: 515px; }
-  .left { width: 56px; height: 44px; }
-  .right { width: 40px; height: 48px; }
+  .walker { font-size: 4px; }
+  header nav { gap: 22px; }
+  .motion { margin-left: -12px; }
   #tour { width: 86%; }
   .views { gap: 4px; }
   .views a { padding: 8px 11px; }
 }
 
+@media (max-width: 840px) {
+  .sparkles { display: none; }
+  .stars { opacity: .4; }
+}
+@media (min-width: 761px) and (max-width: 900px) {
+  .intro { padding-bottom: 94px; }
+}
 @media (max-width: 760px) {
   .intro { padding: 0 16px 106px; }
-  .intro::before {
-    bottom: -196px;
-    top: auto;
+  .skyline {
+    inset: auto 0 -196px;
     height: 570px;
-    background-size: 110% 100%;
   }
+  .skyline svg { width: 110%; margin-left: -5%; }
+  .meteor { display: none; }
   .moon { top: 15%; right: 9%; width: 28px; }
   header { height: 78px; max-width: 100%; }
   .brand { font-size: 21px; }
   .brand img { width: 34px; height: auto; margin-right: 7px; }
   nav { gap: 18px; }
   nav a { font-size: 14px; }
-  header nav a:first-child { display: none; }
-  .github { gap: 6px; padding: 6px 10px; }
-  .github svg { width: 16px; }
-  h1 { margin-top: 44px; font-size: clamp(32px, 9.8vw, 60px); line-height: 1.06; }
+  header nav { gap: 12px; }
+  header nav a:not(.github, :first-child), .github span { display: none; }
+  .github, .motion { margin: 0; padding: 8px; }
+  .motion svg { width: 20px; height: 20px; }
+  h1 { margin-top: 44px; font-size: clamp(36px, 11.5vw, 60px); line-height: 1.06; }
   .summary { font-size: 17px; max-width: 435px; margin: 20px auto 26px; }
   .platforms { font-size: 13px; }
   .platforms span { display: block; }
   .platforms span::before { content: none; }
   .button { padding: 14px 21px; font-size: 16px; }
+  .hero-actions { gap: 10px; }
+  .hero-actions .button, .try { font-size: 15px; padding: 14px; gap: 7px; }
   #tour { width: calc(100% - 32px); }
   .preview { border-radius: 8px; }
-  .left { width: 42px; height: 33px; }
-  .right { width: 30px; height: 36px; }
+  .walker { font-size: 3px; }
+  .left { left: 20%; }
+  .right { right: 20%; }
   .views { margin: 24px auto; max-width: 304px; }
   .views a { padding: 10px; }
   .caption { min-height: 145px; }
@@ -253,12 +308,100 @@ footer a { font-size: 14px; }
   .downloads > a { width: min(100%, 275px); }
   footer { flex-direction: column; gap: 32px; }
 }
+@media (max-width: 420px) {
+  .hero-actions .button, .try { padding-inline: 10px; font-size: 14px; }
+  .hero-actions .button svg { width: 17px; }
+  .try svg { width: 12px; }
+}
 @media (max-width: 390px) {
-  header nav { gap: 10px; }
+  header nav { gap: 6px; }
+  header nav a { font-size: 13px; }
   .brand { font-size: 19px; }
   .views a { font-size: 13px; padding-inline: 9px; }
+}
+@media (max-width: 359px) {
+  header .brand span { display: none; }
+  header nav { gap: 4px; }
+  .github, .motion { padding: 6px; }
+  .hero-actions .button svg, .try svg { display: none; }
+}
+
+/* The trolley only travels after the load clears the roofs. */
+@keyframes travel {
+  0%, 15%, 93%, 100% { transform: translateX(0); }
+  37%, 71% { transform: translateX(-36px); }
+}
+@keyframes lift {
+  0%, 100% { transform: translateY(0); }
+  13%, 39%, 69%, 93% { transform: translateY(-8px); }
+  50%, 58% { transform: translateY(6px); }
+}
+@keyframes exhaust {
+  from { opacity: .85; transform: translate(0, 0); }
+  to { opacity: 0; transform: translate(-42px, -24px); }
+}
+@keyframes glow {
+  0%, 78%, 100% { opacity: .35; }
+  88%, 92% { opacity: 1; }
+}
+@keyframes streak {
+  0%, 11%, 100% { opacity: 0; }
+  2%, 7% { opacity: .95; }
+  0% { transform: translate(0, 0); }
+  11%, 100% { transform: translate(-72px, 36px); }
+}
+@keyframes patrol {
+  0%, 6%, 83%, 100% { transform: translateX(0); }
+  29%, 60% { transform: translateX(var(--distance)); }
+}
+@keyframes stride {
+  0%, 6%, 12%, 18%, 24%, 29%, 60%, 66%, 72%, 78%, 83%, 100% { transform: translateY(0); }
+  9%, 15%, 21%, 27%, 63%, 69%, 75%, 81% { transform: translateY(-.6em); }
+}
+@keyframes signal {
+  0%, 31%, 57%, 100% { opacity: 0; transform: translateY(1.5em); }
+  34%, 54% { opacity: 1; transform: translateY(0); }
+}
+@keyframes spin-hat {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(-1); }
+}
+
+.paused *, .paused *::before, .paused *::after { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .motion { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
   .button { transition: transform .14s, background .14s; }
+  .trolley { animation: travel 12s steps(36) infinite; }
+  .hoist { animation: lift 12s steps(10) infinite; }
+  .steam use { animation: exhaust 5.4s steps(24) infinite; }
+  .steam use:nth-child(2) { animation-delay: -1.8s; }
+  .steam use:nth-child(3) { animation-delay: -3.6s; }
+  .steam use:nth-child(4) { animation-delay: -.9s; }
+  .steam use:nth-child(5) { animation-delay: -2.7s; }
+  .steam use:nth-child(6) { animation-delay: -4.5s; }
+  .sparkles use { animation: glow 5s steps(3) infinite; }
+  .sparkles use:nth-child(even) { animation-delay: -1.8s; }
+  .sparkles use:nth-child(3n) { animation-delay: -3.5s; }
+  .beacon { animation: glow 2.6s steps(2) infinite; }
+  .meteor { animation: streak 14s steps(30) -1s infinite; }
+
+  /* A step lifts the sprite and each status appears while the agent is still. */
+  .left { --distance: min(6vw, 80px); --offset: 0s; }
+  .right { --distance: max(-6vw, -80px); --offset: -5s; }
+  .walker { animation: patrol 10s steps(24) var(--offset) infinite; }
+  .walker img { animation: stride 10s steps(2) var(--offset) infinite; }
+  .walker svg { animation: signal 10s steps(3) var(--offset) infinite; }
+  /* Spin the two blades independently of the cap. */
+  .beanie img { clip-path: inset(6px 0 0); }
+  .beanie::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 6px;
+    background: linear-gradient(to right, #ff6b70 37.5%, #223156 37.5% 62.5%, #407cff 62.5%);
+    animation: spin-hat 1.2s steps(6) infinite;
+  }
 }
