@@ -37,9 +37,18 @@ jobs:
         id: pages
       - run: node --test
         working-directory: site
+      - name: Read public installer metadata
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" |
+            jq -c '{tag_name, assets: [.assets[] | {name, state}]}' |
+            sed 's/^/metadata=/' >> "$GITHUB_OUTPUT"
       - run: sh scripts/build-site.sh
         env:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
+          INSTALLER_METADATA: ${{ steps.release.outputs.metadata }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: target/site

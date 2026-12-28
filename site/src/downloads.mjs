@@ -15,8 +15,9 @@ export function installerLinks({ tag_name: tag, assets }) {
   return { mac: installer("macos.dmg"), windows: installer("windows-x64.zip"), version };
 }
 
-export async function downloads() {
+export async function downloads(metadata = process.env.INSTALLER_METADATA) {
   try {
+    if (metadata) return installerLinks(JSON.parse(metadata));
     const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
       signal: AbortSignal.timeout(8000),
     });

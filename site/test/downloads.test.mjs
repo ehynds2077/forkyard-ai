@@ -19,6 +19,12 @@ test("direct links use the published release and both expected assets", () => {
   });
 });
 
+test("a Pages build uses verified release metadata without a second API call", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("unexpected API call"));
+  assert.deepEqual(await downloads(JSON.stringify(release)), installerLinks(release));
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("a partial upload or an unavailable API sends visitors to GitHub", async t => {
   const fetch = t.mock.method(globalThis, "fetch");
   const latest = "https://github.com/ehynds2077/forkyard-ai/releases/latest";
@@ -27,6 +33,6 @@ test("a partial upload or an unavailable API sends visitors to GitHub", async t 
     new Response(null, { status: 503 }),
   ]) {
     fetch.mock.mockImplementation(async () => response);
-    assert.deepEqual(await downloads(), { mac: latest, windows: latest, version: null });
+    assert.deepEqual(await downloads(""), { mac: latest, windows: latest, version: null });
   }
 });
