@@ -19,7 +19,22 @@ enum SessionActivityGroup: Int, CaseIterable, Identifiable {
     var waitingForUser: Bool { [.attention, .ready, .disconnected].contains(self) }
 }
 
+enum DashboardGroup: String, CaseIterable, Identifiable {
+    case waiting = "Waiting for you"
+    case working = "Working"
+    case lounging = "Lounging"
+    case other = "Other sessions"
+    var id: Self { self }
+}
+
 extension SessionSummary {
+    // A running process can be idle. Older desktops supply only the label.
+    var dashboardGroup: DashboardGroup {
+        if working ?? (activityGroup == .working || status == "Working · Needs input") { return .working }
+        if seen == true && activityGroup == .ready { return .lounging }
+        return activityGroup.waitingForUser ? .waiting : .other
+    }
+
     var activityGroup: SessionActivityGroup {
         // Pausing takes precedence over any saved question or approval.
         if status == "Archived" { return .archived }
@@ -35,7 +50,7 @@ extension SessionSummary {
     }
 
     func matches(search: String) -> Bool {
-        let text = "\(title) \(project) \(provider) \(status) \(detail)"
+        let text = "\(title) \(project) \(providerName) \(status) \(dashboardGroup.rawValue) \(detail)"
         return search.split(whereSeparator: \.isWhitespace).allSatisfy {
             text.localizedCaseInsensitiveContains(String($0))
         }
@@ -72,10 +87,10 @@ enum SessionFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: return true
         // Waiting means agents waiting for the user, matching the icon badge.
-        case .waiting: return session.kind == "agent" && session.activityGroup.waitingForUser
+        case .waiting: return session.kind == "agent" && session.dashboardGroup == .waiting
         case .attention: return session.activityGroup == .attention
         case .ready: return session.activityGroup == .ready
-        case .working: return session.activityGroup == .working
+        case .working: return session.dashboardGroup == .working
         case .disconnected: return session.activityGroup == .disconnected
         case .paused: return session.activityGroup == .paused
         }
@@ -83,9 +98,9 @@ enum SessionFilter: String, CaseIterable, Identifiable {
 }
 
 struct SessionStatusSection: Identifiable {
-    let group: SessionActivityGroup
+    let group: DashboardGroup
     let sessions: [SessionSummary]
-    var id: SessionActivityGroup { group }
+    var id: DashboardGroup { group }
 }
 
 enum ProjectFilter: String, CaseIterable, Identifiable {
@@ -114,7 +129,7 @@ struct SessionProjectSection: Identifiable {
     let sessions: [SessionSummary]
     var id: String { name }
     var waitingCount: Int { sessions.filter { SessionFilter.waiting.matches($0) }.count }
-    var workingCount: Int { sessions.filter { $0.kind == "agent" && $0.activityGroup == .working }.count }
+    var workingCount: Int { sessions.filter { $0.kind == "agent" && $0.dashboardGroup == .working }.count }
 }
 
 struct SessionOrganization {
@@ -142,8 +157,8 @@ struct SessionOrganization {
     func count(_ filter: SessionFilter) -> Int { matching.filter { filter.matches($0) }.count }
     var visible: [SessionSummary] { matching.filter { filter.matches($0) } }
     var statusSections: [SessionStatusSection] {
-        let grouped = Dictionary(grouping: visible, by: \.activityGroup)
-        return SessionActivityGroup.allCases.compactMap { group in
+        let grouped = Dictionary(grouping: visible, by: \.dashboardGroup)
+        return DashboardGroup.allCases.compactMap { group in
             grouped[group].map { SessionStatusSection(group: group, sessions: $0) }
         }
     }

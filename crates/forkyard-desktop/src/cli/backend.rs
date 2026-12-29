@@ -17,14 +17,20 @@ pub fn handle_cli(arguments: &[String]) -> Result<bool> {
             "Internal backend mode requires a workspace directory"
         );
         let root = PathBuf::from(&arguments[1]).canonicalize()?;
+        let control = ServiceControl {
+            preview_idle_timeout: crate::preview::is_preview_workspace(&root)
+                .then_some(std::time::Duration::from_secs(15)),
+            ..Default::default()
+        };
         if arguments[0] == "--backend" {
             // Every way of starting Forkyard comes through here before a
             // workspace is read or made.
             crate::shared::paths::adopt_previous_install(&root)?;
-            Server::bind(&root, &std::env::current_exe()?)?.run(ServiceControl::default())?;
+            forkyard_menubar::run_backend(move || {
+                Server::bind(&root, &std::env::current_exe()?)?.run(control)
+            })?;
             return Ok(true);
         }
-        let control = ServiceControl::default();
         let host = HostThread::start(&root, control.clone())?;
         let name = std::env::var("FORKYARD_BACKEND_NAME").unwrap_or_else(|_| "Forkyard".into());
         let executable = std::env::var_os("FORKYARD_GUI_EXECUTABLE")

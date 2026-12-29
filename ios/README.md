@@ -2,14 +2,16 @@
 
 A native SwiftUI companion for Forkyard, targeting iOS 17 and later. The desktop
 runtime and shared pairing cryptography stay in Rust. No JavaScript, WebView, hosted relay, or cloud database is
-needed for this first version.
+needed. See the [App Store checklist and listing draft](AppStore.md) for distribution.
 
-## What this first build does
+## Features
 
-- Opens to a compact Dashboard grouped by desktop status: Needs attention, Ready
-  for you, Working, Disconnected, then Paused. Terminals remain in Projects.
-- Provides a collapsible Projects view with the same status ordering in each
-  project; remembers the chosen view and collapsed projects across launches.
+- Uses the desktop artwork and agent figures. Settings → Appearance follows
+  the system by default, with Night shift and Day shift overrides.
+- Groups the Dashboard by Waiting for you, Working, Lounging and Other sessions.
+  The desktop supplies working and read state. With older hosts a ready session
+  counts as waiting until it changes status. Terminals remain in Projects.
+- Remembers the chosen view and collapsed projects across launches.
 - Defaults to active projects, matching desktop, with a saved Active/Inactive/All
   selector in Projects. Dashboard and app badge counts exclude inactive projects;
   pending questions remain available across projects. Requires an updated desktop
@@ -38,10 +40,8 @@ needed for this first version.
 - Finds running Forkyard computers on the local network using Bonjour. The desktop
   advertises an encrypted listener only after you enable discovery in Settings.
 
-This is an initial working slice, not a TestFlight release. Rich
-terminal colors/cursor/scrollback, tool cards, history pagination, QR pairing,
-multi-computer support, and mobile session creation are subsequent work. The
-terminal currently mirrors the desktop viewport as monospaced text, refreshing
+The companion controls existing sessions on one paired computer. The
+terminal mirrors the desktop viewport as monospaced text, refreshing
 every two seconds. It does not resize the shared terminal or create a new shell.
 
 ## Build and run
@@ -64,10 +64,12 @@ xcodebuild -project ios/ForkyardCompanion/ForkyardCompanion.xcodeproj \
   -derivedDataPath target/ios-derived CODE_SIGNING_ALLOWED=NO build
 ```
 
-For a physical phone, set your Apple development team and a bundle identifier you
-own in Xcode's Signing & Capabilities. The temporary identifier is
-`ai.forkyard.companion`. Keep the identifier stable once pairing/Keychain data is in
-use. There are no external Swift package dependencies.
+For a physical phone, select your Apple development team under Signing &
+Capabilities. Use Debug for direct installs. The Forkyard App ID is
+`ai.forkyard.companion` with Push Notifications enabled. A build using a different
+ID has its own Keychain and needs fresh pairing. For a fork, use an ID your team
+owns and update the desktop APNs topic to match before testing push.
+There are no external Swift package dependencies.
 
 ## Find a computer on your local network
 
@@ -164,7 +166,7 @@ in logs. If running multiple desktop instances on one computer, configure unique
    Use an unused Serve port. Serve may ask you to enable tailnet HTTPS. Use **Serve**,
    not Funnel; apply tailnet ACLs so only your devices can reach this port.
 
-5. In the iOS app's Connection sheet, choose **Enter an address manually** and enter:
+5. In the iOS app's Settings sheet, choose **Enter an address manually** and enter:
 
    ```text
    wss://<computer>.<tailnet>.ts.net:8443/v1/companion
@@ -240,10 +242,11 @@ calls expire before execution if the desktop has not handled them in time.
 
 ## App icon badge
 
-In the iPhone app's Connection settings, enable **App icon badge** and allow
+In the iPhone app’s Settings, enable **App icon badge** and allow
 badges when iOS asks. The number matches the desktop's waiting-agent count:
-finished/ready agents, requests for input, errors, and disconnected agents. Each
-agent counts once; terminal sessions and working/paused agents are excluded.
+unread results, requests for input that stopped work, errors and disconnected
+agents. Each agent counts once. Terminal sessions, agents still working and
+paused or lounging agents are excluded.
 Opening a session alone does not dismiss this count: it reflects current work
 state rather than unread messages.
 
@@ -286,7 +289,7 @@ opens that session and fetches its current state, including on cold launch.
    bound to the current companion pairing credential. Do not commit either file.
 4. Restart the updated desktop safely, then install the updated iPhone app.
    Xcode's provisioning profile must include `aps-environment`.
-5. On iPhone, open Connection settings and enable **Push notifications**. Enable
+5. On iPhone, open Forkyard Settings and enable **Push notifications**. Enable
    alerts/sounds in iPhone Settings if previously only badges were allowed. Wait
    for **Ready for agent updates**, then use **Send test notification**. The
    **Open notification settings** button opens the relevant iOS settings page.
@@ -297,12 +300,12 @@ opens that session and fetches its current state, including on cold launch.
    `forkyard companion push test` from the installed app's CLI. Background
    notifications use Keychain access that macOS can grant silently.
 
-The generated iOS project uses `FORKYARD_PUSH_ENVIRONMENT=development` for direct
-Wi-Fi installs. This value supplies both the signed entitlement and the app's
-registration environment. For a future distribution build, set it to
-`production`, provision for distribution, and configure a matching production
-APNs key on the sender. Development and production tokens cannot be mixed.
-TestFlight remains a separate, deferred distribution step.
+Debug requests `FORKYARD_PUSH_ENVIRONMENT=development`. Release requests
+`production` for TestFlight and App Store distribution. Xcode can re-sign an
+archive during export. Check the final signed entitlement against the value in
+Info.plist. A development-signed Release build needs the development override.
+Use a matching APNs key on the desktop. Development and production tokens
+cannot be mixed.
 
 ### Delivery behavior and testing
 

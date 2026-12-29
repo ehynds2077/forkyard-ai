@@ -1,8 +1,10 @@
 //! Versioned workflow documents and deterministic scheduling shared by the
 //! backend and the local rehearsal. This module never performs an effect.
+mod condition;
 mod options;
 use crate::{AgentPreset, Project, ProjectId, Provider};
 use anyhow::{Result, ensure};
+pub use condition::*;
 pub use options::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,7 +144,7 @@ impl Graph {
         visited
     }
 
-    pub fn connect(&mut self, e: Edge) -> Result<()> {
+    pub fn check_edge(&self, e: Edge) -> Result<()> {
         let from = self
             .node(e.from)
             .ok_or_else(|| anyhow::anyhow!("Missing output"))?;
@@ -156,7 +158,7 @@ impl Graph {
         ensure!(to.kind != Kind::Start, "A trigger has no inputs");
         ensure!(
             !e.no || from.kind == Kind::Branch,
-            "Only conditions have a failure path"
+            "Only conditions have a No path"
         );
         ensure!(!self.edges.contains(&e), "Already connected");
         ensure!(
@@ -164,9 +166,33 @@ impl Graph {
             "Use a join for multiple inputs"
         );
         ensure!(
-            to.kind != Kind::Branch || matches!(from.kind, Kind::Agent | Kind::Command),
-            "Connect a command or agent to a condition"
+            to.kind != Kind::Branch
+                || matches!(
+                    from.kind,
+                    Kind::Start | Kind::Approval | Kind::Agent | Kind::Command
+                ),
+            "Choose a trigger, approval, command or agent to check"
         );
+        Ok(())
+    }
+    pub fn connect(&mut self, e: Edge) -> Result<()> {
+        self.check_edge(e)?;
+        let to = self.node(e.to).unwrap();
+        if to.kind == Kind::Branch
+            && self.node(e.from).unwrap().kind == Kind::Start
+            && to.options.condition == Condition::default()
+        {
+            self.nodes
+                .iter_mut()
+                .find(|n| n.id == e.to)
+                .unwrap()
+                .options
+                .condition = Condition {
+                subject: Subject::Text,
+                test: Test::Contains,
+                value: String::new(),
+            };
+        }
         self.edges.push(e);
         Ok(())
     }
@@ -195,6 +221,8 @@ impl Graph {
                 n.title.len() <= 256
                     && n.text.len() <= 16000
                     && n.options.base.len() <= 256
+                    && n.options.condition.value.len() <= 2048
+                    && !matches!(&n.options.condition.subject,Subject::Field(key) if key.len()>48)
                     && n.options.read.len() + n.options.write.len() + n.options.fields.len()
                         <= 8192
                     && n.options.inputs.len() <= 96
@@ -259,10 +287,18 @@ impl Graph {
                     "“{title}” needs at least two inputs"
                 ),
                 Kind::Branch => {
+                    let source = self
+                        .condition_source(n.id)
+                        .ok_or_else(|| anyhow::anyhow!("Choose the input for “{title}”"))?;
+                    n.options
+                        .condition
+                        .validate(source)
+                        .map_err(|e| anyhow::anyhow!("“{title}” · {e}"))?;
                     for no in [false, true] {
                         ensure!(
                             self.edges.iter().any(|e| e.from == n.id && e.no == no),
-                            "Wire both outcomes of “{title}”"
+                            "Choose a {} destination for “{title}”",
+                            if no { "No" } else { "Yes" }
                         );
                     }
                 }
@@ -304,9 +340,12 @@ impl Graph {
     }
 
     fn handled(&self, id: u32) -> bool {
-        self.edges
-            .iter()
-            .any(|e| e.from == id && self.node(e.to).is_some_and(|n| n.kind == Kind::Branch))
+        self.edges.iter().any(|e| {
+            e.from == id
+                && self
+                    .node(e.to)
+                    .is_some_and(|n| n.kind == Kind::Branch && n.options.condition.outcome())
+        })
     }
 }
 
@@ -348,7 +387,7 @@ pub struct Attempt {
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Step {
     pub phase: Phase,
-    /// Chosen output on a condition. Routing never depends on displayed text.
+    /// True when the condition took its lower (No) port.
     pub failure_path: bool,
     pub current: Attempt,
     pub previous: Vec<Attempt>,
@@ -433,7 +472,12 @@ impl Run {
         let s = self.steps.get_mut(&id).unwrap();
         ensure!(s.previous.len() < 15, "Start a new run after 16 attempts");
         s.previous.push(std::mem::take(&mut s.current));
-        s.phase = Phase::Ready;
+        s.phase = if self.graph.node(id).is_some_and(|n| n.kind == Kind::Branch) {
+            Phase::Waiting
+        } else {
+            Phase::Ready
+        };
+        self.settle();
         Ok(())
     }
 
@@ -458,16 +502,24 @@ impl Run {
             let n = self.graph.node(id).unwrap();
             let mut active = n.kind == Kind::Start;
             let mut blocked = false;
-            let mut no = false;
+            let mut decision = None;
             for e in self.graph.parents(id) {
                 let parent = &self.steps[&e.from];
                 let route = self.graph.node(e.from).unwrap().kind == Kind::Branch;
                 match parent.phase {
-                    Passed => active |= !route || parent.failure_path == e.no,
-                    Failed if n.kind == Kind::Branch => {
-                        no = true;
+                    Passed | Failed
+                        if n.kind == Kind::Branch
+                            && (parent.phase == Passed || n.options.condition.outcome()) =>
+                    {
+                        let text = if self.graph.node(e.from).unwrap().kind == Kind::Start {
+                            &self.task
+                        } else {
+                            &parent.current.result
+                        };
+                        decision = Some(n.options.condition.evaluate(parent.phase == Passed, text));
                         active = true;
                     }
+                    Passed => active |= !route || parent.failure_path == e.no,
                     Failed if self.graph.handled(e.from) => {}
                     Skipped => {}
                     _ => blocked = true,
@@ -487,9 +539,24 @@ impl Run {
                         Passed
                     }
                     Kind::Branch => {
-                        step.failure_path = no;
-                        step.current.result = if no { "Failure" } else { "Success" }.into();
-                        Passed
+                        match decision.expect("A condition has exactly one active input") {
+                            Ok(yes) => {
+                                step.failure_path = !yes;
+                                step.current.result =
+                                    match (n.options.condition == Condition::default(), yes) {
+                                        (true, true) => "Success",
+                                        (true, false) => "Failure",
+                                        (false, true) => "Yes",
+                                        (false, false) => "No",
+                                    }
+                                    .into();
+                                Passed
+                            }
+                            Err(e) => {
+                                step.current.result = e.to_string();
+                                Failed
+                            }
+                        }
                     }
                     _ => Ready,
                 }
@@ -734,5 +801,79 @@ mod tests {
             .insert(1, vec!["typo".into()]);
         assert!(run.graph.validate(None).is_err());
         assert!(run.context(&run.graph.nodes[2]).is_err());
+    }
+
+    #[test]
+    fn conditions_route_tasks_outcomes_and_typed_outputs() {
+        use Kind::*;
+        let mut g = graph(
+            &[Start, Agent, Branch, Approval, Notify],
+            &[(0, 1, false), (1, 2, false), (2, 3, false), (2, 4, true)],
+        );
+        g.nodes[1].options.mode = Mode::Lightweight;
+        g.nodes[1].options.fields = "ready:boolean\nscore:number\ntags:list\ntitle:string".into();
+        let response = r#"{"ready":true,"score":2,"tags":["alpha"],"title":"Test"}"#;
+        for (name, test, v, yes) in [
+            ("ready", Test::True, "", true),
+            ("ready", Test::False, "", false),
+            ("score", Test::Greater, "1.5", true),
+            ("score", Test::Less, "2", false),
+            ("tags", Test::Includes, "alpha", true),
+            ("title", Test::StartsWith, "Te", true),
+            ("title", Test::Contains, "test", false),
+        ] {
+            g.nodes[2].options.condition = Condition {
+                subject: Subject::Field(name.into()),
+                test,
+                value: v.into(),
+            };
+            g.validate(None).unwrap();
+            let restored: Graph =
+                serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+            let mut r = Run::new(restored, "task".into(), 0);
+            r.finish(1, true, response.into());
+            assert_eq!(r.steps[&2].failure_path, !yes);
+            assert_eq!(
+                r.steps[&3].phase,
+                if yes { Phase::Ready } else { Phase::Skipped }
+            );
+            assert_eq!(
+                r.steps[&4].phase,
+                if yes { Phase::Skipped } else { Phase::Passed }
+            );
+        }
+        let mut r = Run::new(g.clone(), "task".into(), 0);
+        r.finish(1, false, "Test".into());
+        assert!(r.retryable(1));
+        assert_eq!(r.steps[&2].phase, Phase::Waiting);
+        g.nodes[2].options.condition = Condition {
+            subject: Subject::Field("score".into()),
+            test: Test::Greater,
+            value: "NaN".into(),
+        };
+        assert!(g.validate(None).is_err());
+        g.nodes[2].options.condition.value = "10".into();
+        assert!(g.set_condition_source(2, Some(3)).is_err());
+        assert_eq!(g.condition_source(2).unwrap().id, 1);
+        g.set_condition_source(2, Some(0)).unwrap();
+        assert!(g.validate(None).is_err());
+        g.nodes[2].options.condition.value = "fix".into();
+        g.validate(None).unwrap();
+        let r = Run::new(g, "Quick fix".into(), 0);
+        assert_eq!(r.steps[&3].phase, Phase::Ready);
+    }
+    #[test]
+    fn inverted_condition_routes_rejection_to_yes() {
+        use Kind::*;
+        let mut g = graph(
+            &[Start, Approval, Branch, Agent, Notify],
+            &[(0, 1, false), (1, 2, false), (2, 3, false), (2, 4, true)],
+        );
+        g.nodes[2].options.condition.test = Test::Failed;
+        g.validate(None).unwrap();
+        let mut r = Run::new(g, "Review".into(), 0);
+        r.finish(1, false, String::new());
+        assert_eq!(r.steps[&3].phase, Phase::Ready);
+        assert!(!r.retryable(1));
     }
 }

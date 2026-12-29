@@ -7,28 +7,43 @@ settings:
   base:
     SWIFT_VERSION: '5.0'
     TARGETED_DEVICE_FAMILY: '1,2'
-    MARKETING_VERSION: '0.1.0'
-    CURRENT_PROJECT_VERSION: '17'
+    MARKETING_VERSION: '1.0'
+    CURRENT_PROJECT_VERSION: '19'
     CODE_SIGN_STYLE: Automatic
-    PRODUCT_BUNDLE_IDENTIFIER: ai.forkyard.companion
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: Forkyard
     INFOPLIST_KEY_UILaunchScreen_Generation: YES
     INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
     INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
     SUPPORTS_MACCATALYST: NO
-    FORKYARD_PUSH_ENVIRONMENT: development
 targets:
   ForkyardCompanion:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources:
+      - Sources
+      - path: ../../assets/logo
+        includes: ["*.png"]
+      - path: ../../assets/factory
+        includes: ["background-*.png"]
+      - path: ../../assets/agents
+        includes: ["*.png"]
+      - path: ../../assets/fonts
+        includes: [Geist.ttf, IBMPlexMono-Medium.ttf, "*-OFL.txt"]
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     entitlements:
       path: ForkyardCompanion.entitlements
       properties:
         aps-environment: "$(FORKYARD_PUSH_ENVIRONMENT)"
     settings:
+      configs:
+        Debug:
+          FORKYARD_PUSH_ENVIRONMENT: development
+        Release:
+          FORKYARD_PUSH_ENVIRONMENT: production
       base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.forkyard.companion
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: PairingBridge.h
         LIBRARY_SEARCH_PATHS: "$(inherited) $(BUILT_PRODUCTS_DIR)"
@@ -43,6 +58,7 @@ targets:
       properties:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UIAppFonts: [Geist.ttf, IBMPlexMono-Medium.ttf]
         ForkyardPushEnvironment: "$(FORKYARD_PUSH_ENVIRONMENT)"
         NSBonjourServices: ["_forkyard._tcp"]
         NSLocalNetworkUsageDescription: Find and connect to Forkyard computers on your local network.
@@ -51,6 +67,9 @@ targets:
   ForkyardCompanionTests:
     type: bundle.unit-test
     platform: iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.forkyard.companion.tests
     sources: [Tests]
     dependencies:
       - target: ForkyardCompanion

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 0.4.0
+
+- Drag a session's tab to an edge to split the view there, or into another
+  split to move it. Each tab is now in one split only, instead of every split
+  showing all of them. Drag along the row to reorder tabs.
+- The workflow inspector groups agent settings and shows the manual trigger.
+  Conditions can now check task text, agent outputs, command outcomes and
+  approvals. Choose the Yes and No paths directly in the inspector.
+- Star a view such as **Token usage** or **Performance** to keep it below
+  **Dashboard** in the sidebar.
+- A session's **⋯** menu is now in the top bar, where the project's was. The
+  project's **⋯** menu shows on the project's own page.
+- The iPhone and iPad companion you build in Xcode has the desktop's Night and
+  Day shifts and its factory floor. Its dashboard groups sessions by who is
+  waiting for you, working or lounging.
+- On macOS, Forkyard's background service shows the app's icon in Activity
+  Monitor.
+
 ## 0.3.0
 
 - Open **Workflow editor** from the sidebar’s **⋯** menu to connect agents,

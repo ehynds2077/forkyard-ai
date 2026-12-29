@@ -5,6 +5,7 @@
     <key>CFBundleIdentifier</key><string>ai.forkyard.backend</string>
     <key>CFBundleName</key><string>Forkyard Backend</string>
     <key>CFBundleExecutable</key><string>forkyard-backend</string>
+    <key>CFBundleIconFile</key><string>Forkyard</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSUIElement</key><true/>

@@ -1,0 +1,67 @@
+name: Landing page
+
+on:
+  push:
+    branches: [site]
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'ehynds2077/forkyard-ai' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - uses: actions/configure-pages@v6
+        id: pages
+      - run: node --test
+        working-directory: site
+      - name: Read public installer metadata
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" |
+            jq -c '{tag_name, assets: [.assets[] | {name, state}]}' |
+            sed 's/^/metadata=/' >> "$GITHUB_OUTPUT"
+      - run: sh scripts/build-site.sh
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+          INSTALLER_METADATA: ${{ steps.release.outputs.metadata }}
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deploy

@@ -33,6 +33,8 @@ pub enum Conflict {
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
+    pub trigger: Trigger,
+    pub condition: Condition,
     pub mode: Mode,
     /// Comma or newline separated repository-relative paths.
     pub read: String,

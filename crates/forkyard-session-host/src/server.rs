@@ -153,6 +153,7 @@ impl Host {
         })
     }
     pub fn run(mut self, status: ServiceControl) -> Result<()> {
+        let mut last_contact = Instant::now();
         while !self.stopped && !status.stop.load(Ordering::Acquire) {
             for mut update in self.runtime.drain_up_to(256) {
                 // Conversation text is already journaled by Supervisor. Only controller
@@ -215,6 +216,7 @@ impl Host {
                 let Ok(call) = self.calls.try_recv() else {
                     break;
                 };
+                last_contact = Instant::now();
                 let result = if call.deadline <= Instant::now() {
                     Err("Host request expired before execution".into())
                 } else {
@@ -243,6 +245,22 @@ impl Host {
                     state.clients = 0;
                     state.error = Some("Backend disconnected; sessions remain running".into());
                 }
+            }
+            // A missed heartbeat alone does not mean the backend is gone.
+            // It owns workspace.lock from before it attaches until it exits.
+            if let Some(_viewers) = status.idle_preview(&self.root, &mut last_contact)
+                && let Ok(_workspace) = Store::new(self.root.join("workspace.json")).acquire_lock()
+                && self.runtime.running_sessions().is_empty()
+                && !self.runtime.shells.values().any(|shell| shell.is_alive())
+                && self.tools.is_empty()
+                && self
+                    .receipts
+                    .values()
+                    .all(|(_, _, result)| result.is_some())
+                && self.journal.metadata().is_ok_and(|m| m.len() == 0)
+            {
+                drop(self);
+                return Ok(());
             }
             std::thread::sleep(Duration::from_millis(2));
         }

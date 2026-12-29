@@ -3,12 +3,15 @@ import UserNotifications
 
 @main
 struct ForkyardCompanionApp: App {
+    @AppStorage("shift") private var shift: Shift = .system
     @StateObject private var connection = CompanionConnection()
     @UIApplicationDelegateAdaptor(NotificationDelegate.self) private var notifications
     var body: some Scene {
         WindowGroup {
             SessionsView().environmentObject(connection).environmentObject(connection.badge)
-                .environmentObject(connection.push).environmentObject(notifications).tint(.blue)
+                .environmentObject(connection.push).environmentObject(notifications)
+                .tint(Yard.accent)
+                .preferredColorScheme(shift.scheme)
                 .onAppear { notifications.attach(connection.push) }
         }
     }
@@ -67,6 +70,7 @@ struct ConnectionErrorView: View {
     }
 }
 struct ConnectionSettingsView: View {
+    @AppStorage("shift") private var shift: Shift = .system
     @StateObject private var discovery = HostDiscovery()
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var connection: CompanionConnection
@@ -82,10 +86,12 @@ struct ConnectionSettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    Label("Your computer, connected privately", systemImage:"lock.shield")
-                    Text("Choose your computer and enter the six-digit code from its Settings.")
-                        .foregroundStyle(.secondary)
+                    Picker("Appearance", selection: $shift) {
+                        ForEach(Shift.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    Link("Privacy policy", destination: URL(string: "https://forkyard.ai/ios/#privacy")!)
                 }
+                .listRowBackground(Yard.surface)
                 Section {
                     ForEach(discovery.hosts) { host in
                         Button {
@@ -114,8 +120,9 @@ struct ConnectionSettingsView: View {
                 } header: {
                     Text("Nearby computers")
                 } footer: {
-                    Text("Use the same Wi-Fi or local network. In desktop Settings, choose Enable local discovery. Tailscale computers on other networks can be entered below.")
+                    Text("On the same network, open Forkyard on your computer. In Settings → iPhone, enable Local discovery. Choose your computer above.")
                 }
+                .listRowBackground(Yard.surface)
                 Section("Pair with this computer") {
                     if let host = discovery.hosts.first(where:{ $0.endpoint == endpoint }) {
                         Label(host.name,systemImage:"checkmark.shield")
@@ -131,10 +138,11 @@ struct ConnectionSettingsView: View {
                             .onChange(of:code) { _, value in
                                 code = String(value.filter { $0.isASCII && $0.isNumber }.prefix(6))
                             }
-                        Text("On your computer, open Settings → Pair iPhone. The code expires after five minutes and works once.")
+                        Text("On your computer, choose Settings → iPhone → Pair iPhone. The code works once and expires in five minutes.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .listRowBackground(Yard.surface)
                 Section {
                     DisclosureGroup("Enter an address manually") {
                         TextField("wss://computer.tailnet.ts.net:8443/v1/companion", text:$endpoint)
@@ -143,6 +151,7 @@ struct ConnectionSettingsView: View {
                         Toggle("Use a legacy or Tailscale Serve token",isOn:$useLegacyToken)
                     }
                 }
+                .listRowBackground(Yard.surface)
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section {
                     Button {
@@ -169,11 +178,14 @@ struct ConnectionSettingsView: View {
                         }
                     } label: {
                         HStack { if pairing { ProgressView() }; Text(pairing ? "Pairing…" : "Connect") }
-                    }.disabled(pairing || endpoint.isEmpty || (useLegacyToken ? legacyToken.isEmpty : !SixDigitPairing.isValidCode(code)))
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(PrimaryAction())
+                        .disabled(pairing || endpoint.isEmpty || (useLegacyToken ? legacyToken.isEmpty : !SixDigitPairing.isValidCode(code)))
                         .accessibilityIdentifier("pair-computer")
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 }
-                BadgeSettingsSection()
-                PushSettingsSection()
+                BadgeSettingsSection().listRowBackground(Yard.surface)
+                PushSettingsSection().listRowBackground(Yard.surface)
                 if connection.configured {
                     Section { Button("Forget this computer", role:.destructive) {
                         Task {
@@ -182,13 +194,14 @@ struct ConnectionSettingsView: View {
                         }
                     } }
                 }
-            }.disabled(pairing)
-                .navigationTitle("Connection").navigationBarTitleDisplayMode(.inline)
+            }.disabled(pairing).yardList()
+                .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
                 .task(id:scenePhase) {
                     if scenePhase == .active { discovery.start() } else { discovery.stop(); pairingTask?.cancel() }
                 }
                 .onDisappear { discovery.stop(); pairingTask?.cancel(); pairingTask = nil }
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Done") { dismiss() } } }
         }
+        .preferredColorScheme(shift.scheme)
     }
 }

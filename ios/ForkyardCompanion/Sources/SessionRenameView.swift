@@ -69,6 +69,7 @@ struct SessionRenameView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .yardList()
             .navigationTitle("Rename session").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

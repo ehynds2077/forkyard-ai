@@ -3,7 +3,10 @@ use super::{
     extensions::Builtin,
     panes::{PaneLayouts, WorkspaceView},
 };
-use crate::{project::page::Tab, shared::theme};
+use crate::{
+    project::page::Tab,
+    shared::{art, theme},
+};
 use eframe::egui::{self, Rect, Sense, Stroke, Ui, vec2};
 use forkyard_core::{ProjectId, SessionId, Workspace};
 
@@ -97,7 +100,7 @@ impl History {
         Controls {
             back: !self.back.is_empty(),
             forward: !self.forward.is_empty(),
-            clicked: None,
+            ..Default::default()
         }
     }
 
@@ -121,6 +124,33 @@ pub(super) struct Controls {
     back: bool,
     forward: bool,
     pub(super) clicked: Option<Direction>,
+    /// Only extension workspaces opt into a star in the header.
+    pub(super) favorite: Option<bool>,
+}
+
+fn header_button(ui: &Ui, at: egui::Pos2, id: &str, enabled: bool) -> egui::Response {
+    let rect = Rect::from_center_size(at, vec2(32., 32.));
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.interact(rect, ui.scope_id().with(id), sense);
+    if !enabled {
+        return response;
+    }
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 7, theme::raised());
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            7,
+            Stroke::new(1.5, theme::accent()),
+            egui::StrokeKind::Outside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 impl Controls {
@@ -137,35 +167,17 @@ impl Controls {
             (Direction::Forward, "Forward", 74., 1., self.forward),
         ] {
             let at = center + vec2(x, 0.);
-            let rect = Rect::from_center_size(at, vec2(32., 32.));
-            let response = ui.interact(
-                rect,
-                ui.scope_id().with(label),
-                if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
+            let response = header_button(ui, at, label, enabled);
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, enabled && ui.is_enabled(), label)
             });
             let color = if !enabled {
                 theme::dim().gamma_multiply(0.54)
             } else if response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(rect, 7, theme::raised());
                 theme::title()
             } else {
                 theme::body()
             };
-            if response.has_focus() {
-                ui.painter().rect_stroke(
-                    rect,
-                    7,
-                    Stroke::new(1.5, theme::accent()),
-                    egui::StrokeKind::Outside,
-                );
-            }
             ui.painter().add(egui::Shape::line(
                 vec![
                     at + vec2(-sign * 3.25, -6.5),
@@ -174,12 +186,7 @@ impl Controls {
                 ],
                 Stroke::new(1.9, color),
             ));
-            if enabled
-                && response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(label)
-                    .clicked()
-            {
+            if enabled && response.on_hover_text(label).clicked() {
                 self.clicked = Some(direction);
             }
         }
@@ -188,7 +195,28 @@ impl Controls {
             center.y - 9.0..=center.y + 9.0,
             Stroke::new(1., theme::edge()),
         );
-        let title = Rect::from_min_max(bar.min + vec2(TITLE_X, 0.), bar.max - vec2(right, 0.));
+        let mut title = Rect::from_min_max(bar.min + vec2(TITLE_X, 0.), bar.max - vec2(right, 0.));
+        if let Some(favorite) = &mut self.favorite {
+            let response = header_button(ui, center + vec2(127., 0.), "favorite", true);
+            title.min.x = response.rect.right() + 6.;
+            let label = if *favorite {
+                "Remove from favorites"
+            } else {
+                "Add to favorites in the sidebar"
+            };
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), *favorite, label)
+            });
+            let ink = if *favorite || response.hovered() || response.has_focus() {
+                theme::accent()
+            } else {
+                theme::subtle()
+            };
+            art::star(ui, response.rect.center(), 23., ink, *favorite);
+            if response.on_hover_text(label).clicked() {
+                *favorite = !*favorite;
+            }
+        }
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(title));
         content(&mut ui)
     }
@@ -277,6 +305,32 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_can_star_an_extension_with_history_disabled() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let mut controls = Controls {
+            favorite: Some(false),
+            ..Default::default()
+        };
+        for key in [None, Some(egui::Key::Tab), Some(egui::Key::Enter)] {
+            let mut input = egui::RawInput::default();
+            if let Some(key) = key {
+                input.events.push(egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut output = ctx.run_ui(input, |ui| controls.header(ui, 32., |_| ()));
+            output.textures_delta.clear();
+        }
+        assert_eq!(controls.favorite, Some(true));
+        assert_eq!(controls.clicked, None);
+    }
+
+    #[test]
     fn header_has_fixed_click_targets_and_ignores_disabled_directions() {
         let ctx = egui::Context::default();
         theme::install(&ctx);
@@ -295,7 +349,7 @@ mod tests {
             let mut controls = Controls {
                 back,
                 forward,
-                clicked: None,
+                ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
                 controls.header(ui, 32., |ui| {

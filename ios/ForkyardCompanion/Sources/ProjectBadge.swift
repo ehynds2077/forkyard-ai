@@ -13,11 +13,11 @@ struct ProjectBadge: View {
 
     var body: some View {
         Text(name)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Color(.sRGB, red: 20.0 / 255, green: 21.0 / 255, blue: 26.0 / 255, opacity: 1))
+            .font(Yard.geist(12, relativeTo: .caption).weight(.semibold))
+            .foregroundStyle(Yard.ink)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, 6).padding(.vertical, 2)
             .background(background, in: RoundedRectangle(cornerRadius: 6))
             .textCase(nil)
             .accessibilityLabel("Project, \(name)")

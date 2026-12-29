@@ -2,6 +2,7 @@
 //! navigation requests and version-checked workflow edits to the host.
 mod inspector;
 mod overview;
+mod routes;
 mod run;
 
 use super::super::{
@@ -79,6 +80,7 @@ pub(in crate::app::extensions) struct Editor {
     delete: bool,
     stop: bool,
     task: String,
+    rehearsal_task: String,
     notes: String,
     error: Option<String>,
     import: String,
@@ -532,7 +534,7 @@ impl Editor {
             match self.doc.graph.validate(None) {
                 Err(e) => self.error = Some(e.to_string()),
                 Ok(()) => {
-                    let mut r = Run::new(self.doc.graph.clone(), self.task.clone(), 0);
+                    let mut r = Run::new(self.doc.graph.clone(), self.rehearsal_task.clone(), 0);
                     workflow::tick(&mut r);
                     self.dry = Some(r);
                     self.next_tick = now + 2.3;
@@ -585,7 +587,7 @@ impl Editor {
                 - if width < 510. {
                     width
                 } else {
-                    (width * 0.3).clamp(258., 328.)
+                    (width * 0.33).clamp(280., 360.)
                 };
             body.max.x = side.min.x;
         }
@@ -721,33 +723,23 @@ impl Editor {
             sub.spacing_mut().item_spacing.y = 7.;
             sub.spacing_mut().text_edit_width = sub.available_width();
             let mut dry = self.dry.take();
+            if dry.is_none() && past.is_none() {
+                self.inspector_header(&mut sub);
+            }
             egui::ScrollArea::vertical()
-                .id_salt(("fields", self.doc.single(), self.setup, self.settings))
+                .id_salt((
+                    "fields",
+                    self.doc.id,
+                    self.doc.single(),
+                    self.setup,
+                    self.settings,
+                    play,
+                ))
                 .auto_shrink([false, false])
                 .show(&mut sub, |ui| {
                     if let Some(r) = dry.as_ref().or(past) {
                         self.run_panel(ui, r, &input, rehearsal);
                     } else {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(if self.setup {
-                                    "Start a live run"
-                                } else if self.settings {
-                                    "Workflow settings"
-                                } else {
-                                    "Inspector"
-                                })
-                                .font(theme::font(17., Weight::Semibold)),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("Close").clicked() {
-                                    self.setup = false;
-                                    self.settings = false;
-                                    self.doc.selected.clear();
-                                }
-                            });
-                        });
-                        ui.separator();
                         let before = self.doc.graph.clone();
                         let field = self.doc.single().or(Some(0));
                         if self.setup {
@@ -757,12 +749,18 @@ impl Editor {
                         } else if self.settings {
                             self.settings_panel(ui, saved, &input);
                         } else {
-                            self.inspect(ui, p, input.presets);
+                            ui.push_id((self.doc.id, self.doc.single()), |ui| {
+                                ui.spacing_mut().text_edit_width = ui.available_width();
+                                self.inspect(ui, p, input.presets);
+                            });
                         }
                         if self.doc.graph != before
-                            && self.doc.graph.nodes.len() == before.nodes.len()
+                            && self.doc.graph.nodes.len() >= before.nodes.len()
                             && self.doc.single().or(Some(0)) == field
                         {
+                            if self.doc.graph.nodes.len() > before.nodes.len() {
+                                self.canvas.fit();
+                            }
                             self.doc.checkpoint(before, field);
                         }
                         if !ui.ctx().egui_wants_keyboard_input() {
@@ -775,6 +773,12 @@ impl Editor {
             {
                 match op {
                     Op::Decide { node, pass, result } => {
+                        let step = r.graph.node(node).unwrap();
+                        let result = if pass && result.is_empty() && step.kind == Kind::Agent {
+                            workflow::sample_result(step)
+                        } else {
+                            result
+                        };
                         r.finish(node, pass, result);
                         self.doc.selected.clear();
                         self.notes.clear();

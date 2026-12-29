@@ -198,14 +198,17 @@ fn details(n: &Node, p: Option<&Project>, g: &Graph) -> String {
             .preset
             .clone()
             .unwrap_or_else(|| n.provider.label().into()),
-        Kind::Start => "Manual or to-do".into(),
+        Kind::Start => n.options.trigger.label().into(),
         Kind::Command => p
             .and_then(|p| p.commands.iter().find(|c| Some(c.id) == n.command))
             .map_or_else(|| "Choose command".into(), |c| c.name.clone()),
         Kind::Approval => "Human checkpoint".into(),
         Kind::Join => format!("{} paths · wait for all", g.parents(n.id).count()),
         Kind::Notify => "Run summary".into(),
-        Kind::Branch => "Pass / fail".into(),
+        Kind::Branch => g.condition_source(n.id).map_or_else(
+            || "Choose an input".into(),
+            |source| n.options.condition.summary(source),
+        ),
         Kind::Merge => n
             .source
             .and_then(|id| g.node(id))
@@ -355,12 +358,8 @@ impl Canvas {
         let out = |pt: Pos2| {
             g.nodes.iter().rev().find_map(|n| {
                 let r = self.frame(area, n);
-                [false, true]
-                    .into_iter()
-                    .find(|&no| {
-                        (!no || n.kind == Kind::Branch) && port(r, n.kind, no).distance(pt) <= 11.
-                    })
-                    .map(|no| (n.id, no))
+                let no = n.kind == Kind::Branch && pt.y > r.center().y;
+                (port(r, n.kind, no).distance(pt) <= 11.).then_some((n.id, no))
             })
         };
         let port_over = cursor.and_then(out);
@@ -603,6 +602,7 @@ impl Canvas {
                 Some(Phase::Running | Phase::Ready | Phase::Starting)
             );
             let tint = color(k);
+            let condition = k == Kind::Branch && z >= 0.74;
             let ink = if picked {
                 theme::accent()
             } else if active {
@@ -707,7 +707,7 @@ impl Canvas {
                     &info,
                     theme::font(12.5 * z, Weight::Medium),
                     c,
-                    142. * z,
+                    if condition { 117. * z } else { 142. * z },
                 );
                 p.galley(at(14., 72.), sub, c);
             }
@@ -726,8 +726,29 @@ impl Canvas {
                 );
             }
             if k == Kind::Branch {
-                socket(port(r, k, true), theme::red());
-                socket(port(r, k, false), theme::live());
+                for (no, name, c) in [(false, "YES", theme::live()), (true, "NO", theme::red())] {
+                    let pt = port(r, k, no);
+                    socket(pt, c);
+                    if condition {
+                        p.text(
+                            pt - vec2(10. * z, 0.),
+                            Align2::RIGHT_CENTER,
+                            name,
+                            theme::mono_medium((10. * z).max(8.)),
+                            c,
+                        );
+                    } else if port_over == Some((n.id, no)) || self.wire == Some((n.id, no)) {
+                        let bubble = Rect::from_center_size(pt + vec2(22., 0.), vec2(32., 18.));
+                        p.rect_filled(bubble, 4, theme::surface());
+                        p.text(
+                            bubble.center(),
+                            Align2::CENTER_CENTER,
+                            name,
+                            theme::mono_medium(10.),
+                            c,
+                        );
+                    }
+                }
             } else {
                 socket(r.right_center(), tint);
             }

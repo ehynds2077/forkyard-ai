@@ -1,0 +1,63 @@
+---
+import "../../style.css";
+import mark from "../../../assets/logo/mark-night.png";
+import geistLicense from "../../../assets/fonts/Geist-OFL.txt?url";
+const repo = "https://github.com/ehynds2077/forkyard-ai";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Forkyard for iOS — Support and privacy</title>
+    <link rel="icon" href={mark.src}>
+    <link rel="license" title="Geist font license" href={geistLicense}>
+  </head>
+  <body>
+    <main>
+      <a class="brand" href={import.meta.env.BASE_URL}>
+        <img src={mark.src} alt="" width="43" height="36">Forkyard<span>.ai</span>
+      </a>
+      <h1>Forkyard for iOS</h1>
+      <h2>Pair your computer</h2>
+      <p>Keep Forkyard open on your computer. Connect both devices to the same local network.
+        In desktop Settings → iPhone, enable Local discovery and choose Pair iPhone.
+        Tap Connect your computer on your phone or iPad, allow local network access, select the computer and enter the six digits.</p>
+      <p>If your computer doesn’t appear, make sure it’s awake and check Local Network access in iOS Settings.
+        Some guest Wi-Fi networks isolate devices. Tap Scan again after changing networks or permissions.</p>
+      <p>Read the <a href={repo + "/blob/main/ios/README.md"}>connection guide</a> or
+        <a href={repo + "/issues/new"}>report a problem on GitHub</a>. Issues are public.
+        Leave out pairing codes, credentials, session content and personal information.</p>
+
+      <h2 id="privacy">Privacy policy</h2>
+      <p>Forkyard for iOS connects directly to the computer you choose. Forkyard’s developers
+        don’t receive your session data through the app. The app has no analytics, advertising or tracking.</p>
+      <h3>Pairing and sessions</h3>
+      <p>Local network access lets the app discover nearby computers and connect to yours.
+        The app saves the pairing credential in Keychain and keeps the computer’s address and your preferences on this device.
+        It loads session names, conversations, questions and terminal output into memory while you use it.</p>
+      <p>Messages, approvals, answers and terminal input go to your computer over an encrypted connection.
+        Your computer stores workspace history and can send input to the agent providers you configured.
+        Their own privacy policies and your account settings apply.</p>
+      <h3>Optional alerts</h3>
+      <p>If you enable push notifications, your computer stores an installation ID, an Apple push token and
+        notification preferences. It sends alerts through Apple’s push service. Alerts can include session names,
+        status and badge counts. They can appear on your lock screen. Chat messages, commands and question text stay out of alerts.</p>
+      <h3>Removing data</h3>
+      <p>Turn off push notifications while connected to remove this device’s subscription from the computer.
+        In Forkyard settings, choose Forget this computer to clear the pairing credential and address.
+        Delete the app to clear local preferences. Manage session history on your computer and with your agent providers separately.
+        To revoke access from a lost device, follow the <a href={repo + "/blob/main/ios/README.md"}>connection guide</a>.</p>
+    </main>
+  </body>
+</html>
+
+<style>
+  main { width: min(88%, 680px); margin: 48px auto 100px; text-align: left; }
+  h1 { font-size: clamp(36px, 7vw, 54px); margin-top: 68px; }
+  h2 { font-size: 28px; margin: 40px 0 12px; scroll-margin-top: 36px; }
+  h3 { margin: 28px 0 8px; }
+  p { color: #d3d7dd; margin-bottom: 14px; }
+  p a { color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
+</style>

@@ -10,7 +10,9 @@ permissions:
 jobs:
   macos:
     if: github.repository == 'ehynds2077/forkyard-ai'
-    runs-on: macos-latest
+    # Builds for both architectures. GitHub often has no Arm runner free, and
+    # cancels a job that waits 15 minutes for one.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

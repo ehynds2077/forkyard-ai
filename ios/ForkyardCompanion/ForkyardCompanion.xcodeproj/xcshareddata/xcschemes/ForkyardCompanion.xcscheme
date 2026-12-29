@@ -15,7 +15,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "D6A345BDE48E86C4BBE96038"
+               BlueprintIdentifier = "E25DB9583354805EA69FAFE3"
                BuildableName = "ForkyardCompanion.app"
                BlueprintName = "ForkyardCompanion"
                ReferencedContainer = "container:ForkyardCompanion.xcodeproj">
@@ -32,7 +32,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "D6A345BDE48E86C4BBE96038"
+            BlueprintIdentifier = "E25DB9583354805EA69FAFE3"
             BuildableName = "ForkyardCompanion.app"
             BlueprintName = "ForkyardCompanion"
             ReferencedContainer = "container:ForkyardCompanion.xcodeproj">
@@ -43,7 +43,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "1EBD9C5FB80091883363213D"
+               BlueprintIdentifier = "20A47857921E070F4F0C3897"
                BuildableName = "ForkyardCompanionTests.xctest"
                BlueprintName = "ForkyardCompanionTests"
                ReferencedContainer = "container:ForkyardCompanion.xcodeproj">
@@ -67,7 +67,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "D6A345BDE48E86C4BBE96038"
+            BlueprintIdentifier = "E25DB9583354805EA69FAFE3"
             BuildableName = "ForkyardCompanion.app"
             BlueprintName = "ForkyardCompanion"
             ReferencedContainer = "container:ForkyardCompanion.xcodeproj">
@@ -84,7 +84,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "D6A345BDE48E86C4BBE96038"
+            BlueprintIdentifier = "E25DB9583354805EA69FAFE3"
             BuildableName = "ForkyardCompanion.app"
             BlueprintName = "ForkyardCompanion"
             ReferencedContainer = "container:ForkyardCompanion.xcodeproj">

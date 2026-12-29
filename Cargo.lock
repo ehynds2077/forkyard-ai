@@ -1518,7 +1518,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "forkyard-agents"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "forkyard-core",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "forkyard-backend"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1564,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "forkyard-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1575,7 +1575,7 @@ dependencies = [
 
 [[package]]
 name = "forkyard-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "forkyard-git"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "forkyard-core",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "forkyard-menubar"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "forkyard-protocol",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "forkyard-pairing"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "hkdf",
@@ -1648,11 +1648,12 @@ dependencies = [
 
 [[package]]
 name = "forkyard-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
  "base64 0.22.1",
+ "dirs",
  "forkyard-agents",
  "forkyard-core",
  "forkyard-git",
@@ -1665,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "forkyard-session-host"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

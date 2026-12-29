@@ -18,6 +18,40 @@ struct SessionsView: View {
     }
 
     var body: some View {
+        Group {
+            if connection.configured {
+                tabs
+            } else {
+                welcome
+            }
+        }
+        .sheet(isPresented: $showingSettings) { ConnectionSettingsView() }
+        .sheet(item: $renaming) { SessionRenameView(session: $0) }
+    }
+
+    private var welcome: some View {
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 24) {
+                    Wordmark(size: 34)
+                    FactoryFloor().padding(.vertical, 12)
+                    Text("Check in on your agents")
+                        .font(Yard.geist(28, relativeTo: .title).bold()).foregroundStyle(Yard.title)
+                    Text("Pair with Forkyard on your computer to follow sessions, answer questions and send a message from here.")
+                        .foregroundStyle(Yard.subtle).font(Yard.geist(17))
+                    Button("Connect your computer") { showingSettings = true }
+                        .buttonStyle(PrimaryAction())
+                }
+                .multilineTextAlignment(.center)
+                .padding(24).frame(maxWidth: 540)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: proxy.size.height)
+            }
+        }
+        .background(Yard.canvas)
+    }
+
+    private var tabs: some View {
         TabView(selection: $mode) {
             navigation(for: .dashboard, path: $dashboardPath)
                 .tabItem { Label("Dashboard", systemImage: "square.grid.2x2") }
@@ -30,10 +64,13 @@ struct SessionsView: View {
                 .badge(pendingCount)
                 .tag(SessionListMode.questions)
         }
-        .tint(.blue)
-        .sheet(isPresented: $showingSettings) { ConnectionSettingsView() }
-        .sheet(item: $renaming) { SessionRenameView(session: $0) }
         .task(id: scenePhase) {
+            #if DEBUG && targetEnvironment(simulator)
+            if ScreenshotWorkspace.enabled {
+                dashboardPath = ScreenshotWorkspace.path
+                return
+            }
+            #endif
             guard scenePhase == .active else { connection.disconnect(); return }
             await connection.badge.refreshPermission()
             await connection.push.refreshPermission()
@@ -75,15 +112,7 @@ struct SessionsView: View {
     private func navigation(for tab: SessionListMode, path: Binding<[String]>) -> some View {
         NavigationStack(path: path) {
             Group {
-                if !connection.configured {
-                    ContentUnavailableView {
-                        Label("Forkyard, wherever you are", systemImage: "laptopcomputer.and.iphone")
-                    } description: {
-                        Text("Check on your agents, answer questions, and keep work moving from your iPhone.")
-                    } actions: {
-                        Button("Connect your computer") { showingSettings = true }.buttonStyle(.borderedProminent)
-                    }
-                } else if tab == .questions {
+                if tab == .questions {
                     QuestionInbox(sessions: connection.sessions, online: connection.online)
                         .refreshable { await connection.tick() }
                 } else {
@@ -98,15 +127,18 @@ struct SessionsView: View {
                         .refreshable { await connection.tick() }
                 }
             }
-            .navigationTitle(tab == .questions ? "Questions" : "Forkyard")
+            .navigationTitle(tab.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if tab == .dashboard {
+                    ToolbarItem(placement: .principal) { Wordmark() }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showingSettings = true } label: {
-                        Image(systemName: connection.online ? "desktopcomputer" : "wifi.slash")
-                            .foregroundStyle(connection.online ? Color.secondary : .orange)
+                        Image(systemName: connection.online ? "gearshape" : "wifi.slash")
+                            .foregroundStyle(connection.online ? Yard.subtle : Yard.wait)
                     }
-                    .accessibilityLabel("Connection settings, \(connection.status)")
+                    .accessibilityLabel("Settings, \(connection.status)")
                 }
             }
             .navigationDestination(for: String.self) { id in SessionView(sessionID: id, opensQuestions: tab == .questions) }
@@ -140,6 +172,10 @@ struct SessionBrowser: View {
         VStack(spacing: 0) {
             controls
             List {
+                if mode == .dashboard && !searching && filter == .all && !organization.visible.isEmpty {
+                    FactoryFloor()
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
                 if !online {
                     Label(sessions.isEmpty ? status : "\(status) · Showing last update", systemImage: "wifi.slash")
                         .font(.caption).foregroundStyle(.secondary)
@@ -154,11 +190,13 @@ struct SessionBrowser: View {
                             }
                         } header: {
                             HStack(spacing: 7) {
-                                Image(systemName: section.group.symbol).foregroundStyle(section.group.color)
-                                Text(section.group.title)
-                                Spacer()
-                                Text(section.sessions.count, format: .number).monospacedDigit()
-                            }.textCase(nil)
+                                Circle().fill(section.group.color).frame(width: 8, height: 8)
+                                Text(section.group.rawValue).font(Yard.geist(17, relativeTo: .headline).bold())
+                                    .foregroundStyle(Yard.title)
+                                Text(section.sessions.count, format: .number).font(Yard.label)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Yard.raised, in: RoundedRectangle(cornerRadius: 5))
+                            }.textCase(nil).listRowInsets(EdgeInsets())
                         }
                     }
                 } else {
@@ -187,14 +225,16 @@ struct SessionBrowser: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .yardList()
             .listSectionSpacing(mode == .projects ? 4 : 12)
             .contentMargins(.top, 8, for: .scrollContent)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(Yard.canvas)
     }
 
     private func sessionLink(_ session: SessionSummary, showProject: Bool) -> some View {
         NavigationLink(value: session.id) { SessionRow(session: session, showProject: showProject, online: online) }
+            .listRowBackground(Yard.surface)
             .contextMenu {
                 if let onRename {
                     Button("Rename session", systemImage: "pencil") { onRename(session) }
@@ -205,7 +245,7 @@ struct SessionBrowser: View {
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if let onRename {
-                    Button("Rename", systemImage: "pencil") { onRename(session) }.tint(.blue)
+                    Button("Rename", systemImage: "pencil") { onRename(session) }.tint(Yard.lounge)
                 }
                 if let onPause {
                     SessionPauseButton(session: session, enabled: actionsEnabled, compact: true) { onPause(session, $0) }
@@ -247,7 +287,7 @@ struct SessionBrowser: View {
                             Image(systemName: "chevron.down").font(.caption2)
                         }
                         .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44)
-                        .background([.all, .waiting, .working].contains(filter) ? Color.clear : .blue.opacity(0.12), in: Capsule())
+                        .background([.all, .waiting, .working].contains(filter) ? Color.clear : Yard.selection, in: Capsule())
                     }.accessibilityLabel("Filter sessions, \(filter.title)")
                 }
             }
@@ -259,12 +299,12 @@ struct SessionBrowser: View {
         Button { filter = item } label: {
             HStack(spacing: 6) {
                 Text(title)
-                Text(organization.count(item), format: .number).monospacedDigit()
+                Text(organization.count(item), format: .number).font(Yard.label)
             }
             .font(.subheadline.weight(filter == item ? .semibold : .regular))
-            .foregroundStyle(filter == item ? Color.blue : .secondary)
+            .foregroundStyle(filter == item ? Yard.accent : Yard.subtle)
             .padding(.horizontal, 12).frame(minHeight: 44)
-            .background(filter == item ? Color.blue.opacity(0.12) : .clear, in: Capsule())
+            .background(filter == item ? Yard.selection : .clear, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(item.title), \(organization.count(item)) sessions")
@@ -300,7 +340,7 @@ private struct ProjectHeader: View {
                 ProjectBadge(name: project.name, rgb: project.sessions.first?.projectColor)
                 if project.waitingCount > 0 || project.workingCount > 0 {
                     Text("\(project.waitingCount) waiting · \(project.workingCount) working")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(Yard.subtle)
                 }
             }
             Spacer(minLength: 4)
@@ -313,54 +353,61 @@ private struct SessionRow: View {
     let session: SessionSummary
     let showProject: Bool
     let online: Bool
-    @ScaledMetric(relativeTo: .body) private var iconWidth = 20.0
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if online && session.kind == "agent" && session.activityGroup == .working {
-                ProgressView().controlSize(.small).tint(.green)
-                    .frame(width: iconWidth, height: iconWidth + 2)
-                    .accessibilityLabel("Agent is working")
-            } else { Image(systemName: session.kind == "terminal" ? "terminal" : session.activityGroup.symbol)
-                .foregroundStyle(session.activityGroup.color).frame(width: iconWidth, height: iconWidth + 2)
-                .accessibilityHidden(true) }
+        HStack(alignment: .top, spacing: 12) {
+            if session.kind == "terminal" {
+                Image(systemName: "terminal").frame(width: 36, height: 36)
+            } else {
+                AgentArt(sessionID: session.id).figure(height: 24)
+                    .frame(width: 36, height: 36)
+                    .background(Yard.tile, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(alignment: .bottomTrailing) {
+                        if online && session.dashboardGroup == .working {
+                            ProgressView().controlSize(.mini).tint(Yard.live)
+                                .padding(2).background(Yard.surface, in: Circle()).offset(x: 5, y: 5)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 5) {
-                if showProject {
-                    ProjectBadge(name: session.project, rgb: session.projectColor)
-                }
-                Text(session.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(2)
+                Text(session.title).font(Yard.geist(16).weight(.semibold))
+                    .foregroundStyle(Yard.title).lineLimit(2)
                 if session.activityGroup == .attention && !session.detail.isEmpty {
-                    Text(session.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(session.detail).font(Yard.geist(15, relativeTo: .subheadline))
+                        .foregroundStyle(Yard.body).lineLimit(3)
                 }
-                Text("\(session.status) · \(session.provider.capitalized)")
-                    .font(.caption).foregroundStyle(session.activityGroup.color)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 7) { metadata }
+                    VStack(alignment: .leading, spacing: 3) { metadata }
+                }
+                .font(.caption).foregroundStyle(Yard.subtle)
             }
             Spacer(minLength: 0)
-            if session.activityGroup == .attention && session.pendingCount > 0 {
-                Text(session.pendingCount, format: .number).font(.caption.bold()).foregroundStyle(.orange)
-                    .padding(7).background(.orange.opacity(0.12), in: Circle())
+            if session.pendingCount > 0 {
+                Text(session.pendingCount, format: .number).font(Yard.label).foregroundStyle(Yard.ink)
+                    .padding(6).background(Yard.yellow, in: Circle())
                     .accessibilityLabel("\(session.pendingCount) pending requests")
             }
-        }.padding(.vertical, 4)
+        }.padding(.vertical, 6)
+    }
+
+    @ViewBuilder private var metadata: some View {
+        if showProject {
+            ProjectBadge(name: session.project, rgb: session.projectColor)
+        }
+        Text("\(session.providerName) · \(session.status)")
+            .foregroundStyle(session.dashboardGroup.color)
     }
 }
 
-private extension SessionActivityGroup {
+extension DashboardGroup {
     var color: Color {
         switch self {
-        case .attention: return .orange
-        case .ready: return .blue
-        case .working: return .green
-        case .disconnected, .paused, .archived: return .secondary
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .attention: return "exclamationmark.bubble"
-        case .ready: return "checkmark.circle"
-        case .working: return "arrow.triangle.2.circlepath"
-        case .disconnected: return "bolt.slash"
-        case .paused: return "pause.circle"
-        case .archived: return "archivebox"
+        case .waiting: Yard.wait
+        case .working: Yard.live
+        case .lounging: Yard.lounge
+        case .other: Yard.subtle
         }
     }
 }

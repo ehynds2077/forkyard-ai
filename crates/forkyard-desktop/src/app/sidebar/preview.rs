@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     app::{
+        history::Controls,
         navigation::Action,
         panes::{PaneLayouts, WorkspaceView},
     },
@@ -163,13 +164,21 @@ impl Gallery {
                         self.extensions.sample_run(ui, id, &self.workspace);
                     } else if let WorkspaceView::Extension(id) = self.layouts.view {
                         // Sample actions must never touch the live workspace.
+                        let mut navigation = Controls::default();
+                        navigation.favorite = Some(self.settings.is_favorite(id));
                         self.extensions.show_sample(
                             ui,
                             id,
                             &self.workspace,
                             &mut self.selected_project,
+                            &mut navigation,
                             activity,
                         );
+                        if let Some(favorite) = navigation.favorite
+                            && favorite != self.settings.is_favorite(id)
+                        {
+                            self.settings.set_favorite(id, favorite);
+                        }
                     } else {
                         crate::app::dashboard::sample(ui, &self.workspace, activity);
                     }

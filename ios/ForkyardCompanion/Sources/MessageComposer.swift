@@ -83,7 +83,7 @@ struct MessageComposerInput: View {
         HStack(alignment: .bottom) {
             TextField("Message this agent", text: composer.editorBinding, axis: .vertical)
                 .lineLimit(1...6).padding(10)
-                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+                .background(Yard.raised, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityIdentifier("message-draft")
                 // Recreate the native input too: clearing the model alone does
                 // not clear a text view while dictation owns its marked text.
@@ -94,7 +94,7 @@ struct MessageComposerInput: View {
             .accessibilityLabel("Send message")
             .accessibilityIdentifier("send-message")
             .disabled(!enabled || !composer.canSend)
-        }.padding().background(.bar)
+        }.padding().background(Yard.surface)
     }
 
     func send() {

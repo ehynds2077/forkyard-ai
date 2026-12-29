@@ -2,9 +2,14 @@
 
 Use **Back** and **Forward** in the top bar to revisit projects, sessions, and other views in the current window. Opening a different view after going back clears the forward history. Switching tabs within a project or session doesn't add a step.
 
+Open an extension from **⋯** beside Forkyard and click the star in its header
+to add it below **Dashboard** in the sidebar. Favorites appear in menu order
+and stay there when you reopen Forkyard. Click the star again to remove the
+shortcut.
+
 ## Projects
 
-A project is one or more folders, usually Git repositories. Add one with **+** in the sidebar. **Existing folder** adds a folder you already have. **New project** asks for a name and makes the folder for you, with a new Git repository and an empty first commit. It goes where most of your projects are, or in `~/Projects` if you have none; change **Location** to put it elsewhere. Add further folders later with **Manage folders…** in the project's menu; they apply to new sessions.
+A project is one or more folders, usually Git repositories. Add one with **+** in the sidebar. **Existing folder** adds a folder you already have. **New project** asks for a name and makes the folder for you, with a new Git repository and an empty first commit. It goes where most of your projects are, or in `~/Projects` if you have none; change **Location** to put it elsewhere. Add further folders later with **Manage folders…** in the **⋯** menu at the top of the project's page; they apply to new sessions.
 
 A project's app icon is shown beside its name in the sidebar. Forkyard looks for one in the project's folders: an Xcode icon set, an `.icns` file, an Android launcher icon, an image named like `icon` or `app-icon`, then a website's touch icon, favicon or logo. It looks again every ten minutes, so an icon added later appears by itself. Right-click the project and choose **Change icon…** to pick another icon from the project, use an image or SVG of your own, or show none.
 
@@ -102,12 +107,15 @@ editor** to leave the simulation.
 
 - Click or drag steps from the bottom bar. Drag a right port onto another
   step to connect it. You can also click the port and then the destination.
-  Select a step to configure it or remove connections in the inspector.
-- Start with one trigger. An output can feed several parallel steps. Add a
-  join to wait for all active paths. A condition follows an agent or command.
-  Wire its upper green port for success and lower red port for failure.
-  A failure routed through a condition takes that path immediately. Other
-  failures block their path until you retry the step or cancel the run.
+  Select a step to configure it. In **Connections** you can remove a wire,
+  choose an existing destination or create a connected step. **More** holds
+  Duplicate and Delete.
+- Start with one **Trigger**. The available trigger is **Manual task**.
+  Choose **Run live…** to enter a task or pick a project to-do. Assigning
+  a to-do by itself won't start a run. Enter a **Sample task** in the trigger
+  inspector to try task-based conditions during rehearsal.
+- An output can feed several parallel steps. Add a join to wait for all
+  active paths.
 - Drag empty space to pan, pinch to zoom and double-click the background
   to fit. Shift-click steps or Shift-drag a box for a group. Use ⌘D to
   duplicate, Delete to remove, ⌘Z to undo and ⇧⌘Z to redo. Use Ctrl in
@@ -118,11 +126,29 @@ editor** to leave the simulation.
 - **Save** keeps the layout and settings in the chosen project. You can save
   unfinished designs. The editor checks the connections again before running.
 
+### Set a condition
+
+Select **Condition** and choose **Check step**. This sets the incoming wire.
+Pick a rule for that step and set its **Yes** and **No** destinations.
+The upper green port is Yes. The lower red port is No. **Swap paths**
+exchanges the two destinations.
+
+- Check the trigger's task text, a command's exit status, an approval
+  decision, or the outcome of an agent step. Commands discard their output.
+- For an agent you can also check the handoff text or a named output field.
+  For example, add a number field called `score` to the agent. Select
+  **Field · score**, choose **Greater than**, then enter `80`. Text and list
+  matches are case-sensitive.
+- Existing conditions check for success. A rule checking an outcome routes
+  a failure immediately. A rule checking an agent's output needs a completed
+  handoff, so retry a failed step or cancel the run.
+
 ### Choose where agents work
 
 Try **Shared workspace** for one branch or **Compare two builds** for
 alternatives. Replace the example paths with small areas of your project.
-Select an agent and choose its **Execution** mode.
+Select an agent and choose its **Agent mode**. Expand **File access** to
+choose the worktree and paths for a reader or scoped worker.
 
 - **Lightweight** clarifies a task, summarizes a handoff or makes a decision.
   The output stays on the step. No agent session or checkout is created.
@@ -136,17 +162,17 @@ Select an agent and choose its **Execution** mode.
 
 One-shot modes use Codex or Claude Code in a temporary directory with
 restricted tools. This depends on your installed CLI and isn't an OS sandbox.
-For a direct request without local provider tools, enable **Direct API**
-and choose a preset with an API model. This uses **separate API billing**.
+For a direct request without local provider tools, open **Advanced**, enable
+**Direct API** and choose a preset with an API model. This uses **separate API billing**.
 The backend needs `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in its environment.
 A failed request never switches providers or billing modes. The default
 time limit is five minutes.
 
 The task is always included. **Inputs** can include every upstream handoff,
 only particular steps or fields, or just the original task. To return
-structured data, add one field per line under **Output fields**, for example
-`brief:string` and `checks:list`. Lists contain strings. You can also use
-`number` and `boolean`. Invalid output fails the step before edits are applied.
+structured data, expand **Output**, choose **+ Add field**, enter a name
+and pick **Text**, **Number**, **Yes / no** or **List**. Lists contain text
+items. Invalid output fails the step before edits are applied.
 Select a node to see indirect data links in violet and workspace links in teal.
 
 ### Share a branch or compare alternatives
@@ -236,7 +262,9 @@ Each session has these tabs:
 | **Todos** | Tasks and notes for this session |
 | **Terminal** | Your own shell in the session's folder |
 
-Use **⋯ → Split** to see two side by side. Splitting or switching tabs never starts a second agent.
+These **⋯** actions are in the menu at the top right of the window. Splitting, moving or switching tabs never starts a second agent.
+
+To see two tabs at once, drag one to an edge of the pane: it moves into a new split on that side. Drop a tab in the middle of another split, or in its row of tabs, to move it there, and drag along the row to reorder it. Press **Esc** to cancel a drag. A tab is only ever in one split, and a split closes when its last tab leaves. **⋯ → Split** moves the open tab without dragging. Each split has its own **⋯** for its view, where **Close this split** gives its tabs to the split beside it. New terminals open in the split you used last.
 
 ### Status
 

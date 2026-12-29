@@ -1,4 +1,6 @@
 /target/
+/site/dist/
+/site/.astro/
 .DS_Store
 .forkyard/
 

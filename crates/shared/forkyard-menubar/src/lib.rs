@@ -4,7 +4,12 @@ pub mod links;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::run;
+pub use macos::{run, run_backend};
+
+#[cfg(not(target_os = "macos"))]
+pub fn run_backend(run: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+    run()
+}
 
 #[cfg(not(target_os = "macos"))]
 pub fn run(

@@ -32,6 +32,16 @@ impl Builtin {
         Self::Workflow,
     ];
 
+    /// Stable preference key, independent of the displayed title.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::ProjectOverview => "project_overview",
+            Self::Performance => "performance",
+            Self::TokenUsage => "token_usage",
+            Self::Workflow => "workflow",
+        }
+    }
+
     pub fn description(self) -> &'static str {
         match self {
             Self::Workflow => {
@@ -235,12 +245,13 @@ impl Host {
         );
     }
 
-    pub fn show_sample(
+    pub(super) fn show_sample(
         &mut self,
         ui: &mut egui::Ui,
         id: Builtin,
         workspace: &Workspace,
         selected: &mut Option<ProjectId>,
+        navigation: &mut Controls,
         activity: impl Fn(&Session) -> Activity,
     ) {
         if id == Builtin::Workflow {
@@ -248,12 +259,12 @@ impl Host {
                 ui,
                 renderer::workflow::Input::new(workspace, &[], true).templates_only(),
                 selected,
-                &mut Controls::default(),
+                navigation,
             );
         } else if id == Builtin::ProjectOverview {
-            self.show_overview(ui, workspace, selected, &mut Controls::default(), activity);
+            self.show_overview(ui, workspace, selected, navigation, activity);
         } else {
-            self.monitor.sample(ui, id, &workspace.sessions);
+            self.monitor.sample(ui, id, &workspace.sessions, navigation);
         }
     }
 

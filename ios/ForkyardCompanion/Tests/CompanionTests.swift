@@ -70,6 +70,18 @@ final class CompanionTests: XCTestCase {
         let socket = transport.webSocketTask(with:request)
         socket.resume()
         defer { socket.cancel(with:.normalClosure,reason:nil) }
+        // On iOS 17 a send queued before a rejected TLS challenge can stay
+        // suspended after URLSession has already completed the socket.
+        let deadline = ContinuousClock.now + .seconds(12)
+        while socket.response == nil && socket.state == .running {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("WebSocket handshake timed out")
+                throw URLError(.timedOut)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        if let error = socket.error { throw error }
+        XCTAssertEqual(socket.state, .running)
         let id = UUID().uuidString.lowercased()
         try await socket.send(.string("{\"id\":\"\(id)\",\"method\":\"snapshot\",\"params\":{}}"))
         guard case .string(let text) = try await socket.receive() else { throw CompanionError(message:"Expected a JSON text frame") }

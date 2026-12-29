@@ -360,6 +360,64 @@ impl Controller {
         self.awaiting_session_start.contains(&id)
     }
 
+    /// A disconnected Preview can still own work. A failed host refresh
+    /// cannot tell us that it is safe to leave.
+    pub(crate) fn preview_can_close(&mut self) -> bool {
+        if self.poll_runtime().is_err()
+            || !self.runtime.running_sessions().is_empty()
+            || self.runtime.shells.values().any(|s| s.is_alive())
+            || !self.pending_resume.is_empty()
+            || !self.awaiting_session_start.is_empty()
+            || !self.stopping.is_empty()
+        {
+            return false;
+        }
+
+        let w = &self.workspace;
+        let deliveries = self.companion_startup.is_some()
+            || self.companion.is_some()
+            || !self.companion_deliveries.is_empty()
+            || !self.pending_subsession_reads.is_empty()
+            || !w.manager_notifications.is_empty()
+            || !w.subsession_messages.is_empty()
+            || w.companion_messages.iter().any(|m| {
+                matches!(
+                    m.status,
+                    CompanionMessageStatus::Queued | CompanionMessageStatus::Uncertain
+                )
+            })
+            || w.questions
+                .iter()
+                .any(|q| q.answer.is_some() && !q.delivered && !q.dismissed);
+        let cleanup = self.bulk_worktree_scan.is_some()
+            || self.worktree_cleanup.is_some()
+            || !self.archive_finalize_after.is_empty()
+            || !w.pending_session_deletions.is_empty()
+            || !w.pending_worktree_cleanup.is_empty();
+        let jobs = !self.command_runs.is_empty()
+            || !self.workflow_checks.is_empty()
+            || !self.workflow_tasks.is_empty()
+            || self.merge_runner.receiver.is_some()
+            || w.workflows
+                .iter()
+                .any(|w| w.runs.last().is_some_and(|run| run.active()))
+            || w.integrations
+                .iter()
+                .any(|j| j.status.is_active() || j.status == IntegrationStatus::Queued)
+            || w.sessions.iter().any(|s| {
+                s.can_auto_resume()
+                    || matches!(
+                        s.status,
+                        SessionStatus::Queued
+                            | SessionStatus::Provisioning
+                            | SessionStatus::Running
+                            | SessionStatus::NeedsInput
+                            | SessionStatus::Integrating
+                    )
+            });
+        !deliveries && !cleanup && !jobs
+    }
+
     pub fn shutdown(&mut self) -> Result<()> {
         // Capture any last conversation IDs before persisting the restart intent.
         self.poll_runtime()?;
@@ -3200,6 +3258,27 @@ mod tests {
         )
         .unwrap();
         (controller, id)
+    }
+
+    #[test]
+    fn preview_retirement_preserves_background_work_and_requires_a_live_host_poll() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut controller, id) = fixture(directory.path());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while controller.companion_startup.is_some() {
+            assert!(Instant::now() < deadline);
+            controller.poll_companion_startup();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(controller.preview_can_close());
+        controller.workspace.session_mut(id).unwrap().status = SessionStatus::Provisioning;
+        assert!(!controller.preview_can_close());
+        controller.workspace.session_mut(id).unwrap().status = SessionStatus::Idle;
+        controller.workspace.pending_worktree_cleanup.push(id);
+        assert!(!controller.preview_can_close());
+        controller.workspace.pending_worktree_cleanup.clear();
+        controller.runtime.host.shutdown().unwrap();
+        assert!(!controller.preview_can_close());
     }
 
     #[test]

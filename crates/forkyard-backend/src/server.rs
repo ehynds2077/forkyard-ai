@@ -196,6 +196,7 @@ impl Server {
     }
     pub fn run(mut self, control: ServiceControl) -> Result<()> {
         let mut last_status = Instant::now();
+        let mut last_client = last_status;
         let poll_interval = Duration::from_millis(20);
         let mut last_poll = Instant::now() - poll_interval;
         let mut refresh_requested = false;
@@ -239,7 +240,8 @@ impl Server {
                 let Some(call) = call else {
                     break;
                 };
-                self.clients.insert(call.request.client, Instant::now());
+                last_client = Instant::now();
+                self.clients.insert(call.request.client, last_client);
                 self.revision += 1;
                 if let Some(query) = self.background_query(&call.request.command) {
                     let instance = self.endpoint.instance;
@@ -312,6 +314,15 @@ impl Server {
             if control.stop.load(Ordering::Acquire) {
                 self.controller.shutdown()?;
                 self.controller.runtime.host.shutdown()?;
+                return Ok(());
+            }
+            if let Some(_viewers) =
+                control.idle_preview(&self.controller.data_root, &mut last_client)
+                && self.controller.preview_can_close()
+            {
+                // Detach only. The host independently checks its live processes
+                // and outbox before exiting, including after a backend crash.
+                drop(self);
                 return Ok(());
             }
         }

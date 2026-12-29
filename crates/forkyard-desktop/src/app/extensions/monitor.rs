@@ -80,16 +80,20 @@ impl Monitor {
         self.dispatch(ui, id, message, Some(controller))
     }
 
-    pub fn sample(&mut self, ui: &mut egui::Ui, id: Builtin, sessions: &[forkyard_core::Session]) {
+    pub fn sample(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: Builtin,
+        sessions: &[forkyard_core::Session],
+        navigation: &mut super::Controls,
+    ) {
         let view = match id {
             Builtin::Performance => self.performance.preview(sessions),
             Builtin::TokenUsage => self.tokens.preview(sessions),
             Builtin::ProjectOverview | Builtin::Workflow => return,
         };
         if let Some(message) = ui
-            .push_id(id, |ui| {
-                renderer::show(ui, &view, &mut super::Controls::default())
-            })
+            .push_id(id, |ui| renderer::show(ui, &view, navigation))
             .inner
         {
             self.dispatch(ui, id, message, None);

@@ -1,0 +1,180 @@
+---
+import Detail from "./ScreenshotDetail.astro";
+import projects from "../images/projects.png";
+import todos from "../images/todos.png";
+import changes from "../../../docs/images/changes.png";
+import dashboard from "../../../docs/images/dashboard.png";
+import queue from "../../../docs/images/merge-queue.png";
+---
+
+<div id="how-it-works">
+  <section id="projects" class="feature" aria-labelledby="organize">
+    <div class="copy">
+      <svg class="pixel" aria-hidden="true" viewBox="0 0 24 20" shape-rendering="crispEdges">
+        <path fill="#b87820" d="M1 2h1V1h8v1h1v1h10v1h1v13H1z"/>
+        <path fill="#ffcd51" d="M1 2h1V1h7v1h1v1h11v2H7v3H1z"/>
+        <path fill="#e4e9eb" d="M4 5h14v1h2v7H4z"/>
+        <path fill="#a2adb8" d="M4 6h2v3H4zm14 0h2v5h-2z"/>
+        <path fill="#cd8726" d="M3 8h20v5h-1v4h-1v1H2V9h1z"/>
+        <path fill="#ffcb45" d="M4 7h19v4h-1v4h-1v1H2v-4h1V8h1z"/>
+        <path fill="#fff1a0" d="M4 7h19v1H4zM3 8h1v4H3zm-1 4h1v4H2z"/>
+        <path fill="#a66d1e" d="M15 12h5v2h-5z"/>
+      </svg>
+      <h2 id="organize">Organize your projects.</h2>
+      <p>Add your repos to the sidebar. Expand a project to see its sessions, or filter the list to show only active projects.</p>
+      <p>Mark a project inactive to take it off your dashboard. Its agents keep running.</p>
+    </div>
+    <div class="project-view">
+      <div class="sidebar frame">
+        <Detail image={projects} region={[0, 269, 279, 425]} alt="Forkyard expanded in the sidebar with five sessions, alongside Website, iOS app, Studio and Docs."/>
+      </div>
+      <div class="filters">
+        <Detail image={projects} region={[206, 313, 179, 142]} alt="The Show projects menu with Active selected and options for Inactive, All and Show archived."/>
+      </div>
+    </div>
+  </section>
+
+  <section id="diff" aria-labelledby="review">
+    <div class="heading">
+      <div>
+        <svg class="pixel" aria-hidden="true" viewBox="0 0 24 20" shape-rendering="crispEdges">
+          <path fill="#27785f" d="M1 1h14v13H1z"/>
+          <path fill="#70e4b5" d="M1 0h14v12H1z"/>
+          <path fill="#b0ffdb" d="M1 0h14v1H1z"/>
+          <path fill="#163e33" d="M7 2h2v3h3v2H9v3H7V7H4V5h3z"/>
+          <path fill="#812f38" d="M10 10h13v10H10z"/>
+          <path fill="#fb7a7a" d="M10 9h13v9H10z"/>
+          <path fill="#ffaba3" d="M10 9h13v1H10z"/>
+          <path fill="#54232d" d="M13 13h7v2h-7z"/>
+        </svg>
+        <h2 id="review">Review every change.</h2>
+      </div>
+      <p>Compare branches or inspect uncommitted edits. Switch between unified and split diffs, filter the file list and mark each file as viewed.</p>
+    </div>
+    <div class="wide-diff frame">
+      <Detail image={changes} region={[281, 65, 958, 482]} alt="Changes showing a comparison with main, a filterable list of files, unified and split options, and a diff with added and removed lines."/>
+    </div>
+    <div class="phone-diff frame">
+      <Detail image={changes} region={[292, 65, 378, 144]} alt="The Changes tab with Branches and Unstaged modes, comparing three files against main."/>
+      <Detail image={changes} region={[539, 205, 427, 231]} alt="A unified diff shows SHOW_ARCHIVED changing from true to false."/>
+    </div>
+  </section>
+
+  <section id="todos" class="feature" aria-labelledby="tasks">
+    <div class="copy">
+      <svg class="pixel" aria-hidden="true" viewBox="0 0 24 20" shape-rendering="crispEdges">
+        <path fill="#c08027" d="M4 2h16v18H4z"/>
+        <path fill="#ffcb45" d="M4 2h16v16H4z"/>
+        <path fill="#fff2c6" d="M6 4h12v13H6z"/>
+        <path fill="#828dad" d="M8 2h2V0h4v2h2v3H8z"/>
+        <path fill="#d7e1fd" d="M10 1h4v2h-4z"/>
+        <path fill="#32966e" d="M7 8h1v1h1V8h1V7h1v2h-1v1H9v1H8v-1H7z"/>
+        <path fill="#65718a" d="M12 8h5v2h-5zm0 5h4v2h-4zm-4 0h2v2H8z"/>
+      </svg>
+      <h2 id="tasks">Turn to‑dos into sessions.</h2>
+      <p>Group to‑dos and notes into sections. Pick a to‑do to start a new session with the task filled in, or drag it onto a running session.</p>
+      <p>You can also start with a prompt. Forkyard creates a separate Git worktree for each session by default.</p>
+    </div>
+    <div class="task-list frame">
+      <Detail image={todos} region={[281, 109, 502, 350]} alt="A project’s to-do list with Start a session and Send to session available for Drag tabs between splits."/>
+    </div>
+  </section>
+
+  <div class="pair">
+    <section id="dashboard" aria-labelledby="watch">
+      <h2 id="watch">Check in on your agents.</h2>
+      <p>The dashboard puts questions and finished work first. Answer an agent or open a session while the others keep working.</p>
+      <div class="frame">
+        <Detail image={dashboard} region={[320, 101, 880, 219]} alt="The dashboard’s factory floor shows agents at work, waiting for an answer and taking a break."/>
+        <Detail image={dashboard} region={[307, 323, 420, 137]} alt="The Waiting for you list puts sessions that need attention at the top."/>
+      </div>
+    </section>
+    <section id="merge-queue" aria-labelledby="ship">
+      <h2 id="ship">Automate your merges.</h2>
+      <p>Queue changes as they’re ready. Forkyard tests each merge against the latest code before pushing. Set up deployment steps for each project.</p>
+      <div class="frame">
+        <Detail image={queue} region={[292, 312, 390, 224]} alt="The merge queue shows three changes marked Shipped."/>
+      </div>
+    </section>
+  </div>
+</div>
+
+<style>
+  #how-it-works {
+    --space: clamp(64px, 7vw, 100px);
+    width: min(88%, 1090px);
+    margin-inline: auto;
+    text-align: left;
+  }
+  section { min-width: 0; }
+  .feature, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 9%; }
+  .feature { align-items: center; }
+  #how-it-works > * { padding-block: var(--space); }
+  #how-it-works > * + * { border-top: 1px solid var(--rule); }
+  .pixel { display: block; width: 50px; margin-bottom: 20px; }
+  h2 {
+    font-size: clamp(42px, 4.6vw, 62px);
+    font-weight: 680;
+    line-height: 1.035;
+    letter-spacing: -.043em;
+  }
+  p {
+    max-width: 43ch;
+    font-size: clamp(17px, 1.4vw, 19px);
+    color: #c2c5cb;
+    margin-top: 21px;
+    line-height: 1.5;
+    letter-spacing: -.012em;
+  }
+  p + p { margin-top: 14px; }
+  .frame {
+    background: #121416;
+    border-radius: 13px;
+    box-shadow: 0 0 0 1px #ffffff40, 0 0 0 5px #26282a, 0 20px 44px -6px #0006;
+    overflow: hidden;
+  }
+  .project-view {
+    position: relative;
+    width: min(100%, 428px);
+    justify-self: center;
+    aspect-ratio: 385 / 425;
+  }
+  .sidebar { width: 72.468%; }
+  .filters {
+    position: absolute;
+    top: 10.353%;
+    right: 0;
+    width: 46.494%;
+    border-radius: 8%;
+    overflow: hidden;
+    box-shadow: 10px 14px 25px #0005;
+  }
+  .heading { display: flex; align-items: end; gap: 5%; justify-content: space-between; margin-bottom: 42px; }
+  .heading h2 { font-size: clamp(38px, 4.2vw, 56px); }
+  .heading p { width: 42%; margin: 0; }
+  .phone-diff { display: none; }
+  #todos { grid-template-columns: 53fr 38fr; }
+  .task-list { grid-area: 1 / 1; }
+  .pair { gap: 6%; }
+  .pair section { display: flex; flex-direction: column; }
+  .pair h2 { font-size: clamp(27px, 2.85vw, 38px); }
+  .pair p { font-size: 17px; margin: 16px 0 32px; }
+  .pair .frame { margin-top: auto; }
+  #dashboard .frame :global(.detail), .phone-diff :global(.detail) { border-radius: 0; }
+  @media (max-width: 900px) {
+    #how-it-works { width: min(88%, 615px); }
+    .feature, #todos, .pair { grid-template-columns: 100%; gap: 36px; }
+    .pixel { width: 40px; margin-bottom: 15px; }
+    h2, .heading h2, .pair h2 { font-size: clamp(34px, 8.6vw, 46px); }
+    .copy p, .heading p, .pair p { margin-top: 16px; width: auto; max-width: 52ch; }
+    .heading { display: block; margin-bottom: 36px; }
+    .task-list { grid-area: auto; }
+    .pair { gap: var(--space); }
+    .pair section + section { border-top: 1px solid var(--rule); padding-top: var(--space); }
+  }
+  @media (max-width: 650px) {
+    .wide-diff { display: none; }
+    .phone-diff { display: block; }
+    .project-view { width: min(100%, 355px); }
+  }
+</style>

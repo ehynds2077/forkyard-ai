@@ -69,11 +69,46 @@ fn item(mtm: MainThreadMarker, title: &str) -> Retained<NSMenuItem> {
     item.setTitle(&NSString::from_str(title));
     item
 }
-pub fn run(control: ServiceControl, name: &str, executable: PathBuf, root: PathBuf) -> Result<()> {
-    let mtm = MainThreadMarker::new().context("Menu bar must start on the main thread")?;
+fn accessory_application() -> Result<Retained<NSApplication>> {
+    let mtm = MainThreadMarker::new().context("AppKit must start on the main thread")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
+    Ok(app)
+}
+
+fn next_event(app: &NSApplication) {
+    let date = NSDate::dateWithTimeIntervalSinceNow(0.25);
+    // SAFETY: Foundation's run-loop mode is a process-lifetime constant.
+    if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
+        NSEventMask::Any,
+        Some(&date),
+        unsafe { NSDefaultRunLoopMode },
+        true,
+    ) {
+        app.sendEvent(&event);
+    }
+}
+
+/// taskpolicy launches the executable directly. Register its application
+/// with macOS so Activity Monitor can show the bundle icon. Keep AppKit
+/// responsive without coupling controller polling to the event loop.
+pub fn run_backend(run: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    let app = accessory_application()?;
+    let backend = std::thread::Builder::new()
+        .name("forkyard-backend".into())
+        .spawn(run)?;
+    while !backend.is_finished() {
+        objc2::rc::autoreleasepool(|_| next_event(&app));
+    }
+    backend
+        .join()
+        .map_err(|_| anyhow::anyhow!("Backend thread failed"))?
+}
+
+pub fn run(control: ServiceControl, name: &str, executable: PathBuf, root: PathBuf) -> Result<()> {
+    let app = accessory_application()?;
+    let mtm = app.mtm();
     // SAFETY: init is NSObject's initializer and the allocated target has its
     // required Rust ivars initialized before it can receive any callbacks.
     let allocated = Target::alloc(mtm).set_ivars(Actions {
@@ -137,16 +172,7 @@ pub fn run(control: ServiceControl, name: &str, executable: PathBuf, root: PathB
                     },
                 )));
             }
-            let date = NSDate::dateWithTimeIntervalSinceNow(0.25);
-            // SAFETY: Foundation's run-loop mode is a process-lifetime constant.
-            if let Some(event) = app.nextEventMatchingMask_untilDate_inMode_dequeue(
-                NSEventMask::Any,
-                Some(&date),
-                unsafe { NSDefaultRunLoopMode },
-                true,
-            ) {
-                app.sendEvent(&event);
-            }
+            next_event(&app);
         });
     }
     status.setMenu(None);

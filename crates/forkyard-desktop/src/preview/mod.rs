@@ -97,6 +97,8 @@ fn source_root(path: &Path) -> Result<PathBuf> {
         .context("Run forkyard dev from the Forkyard source checkout, or pass its folder")
 }
 
+const PREVIEW_PREFIX: &str = "ai.forkyard.preview.p";
+
 fn preview_identifier(path: &Path) -> String {
     // Preview data directories already use this hash of the canonical checkout path.
     let hash = path
@@ -105,7 +107,7 @@ fn preview_identifier(path: &Path) -> String {
         .fold(0xcbf29ce484222325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
         });
-    format!("ai.forkyard.preview.p{hash:016x}")
+    format!("{PREVIEW_PREFIX}{hash:016x}")
 }
 
 fn bundle_identifier(root: &Path) -> Result<String> {
@@ -126,6 +128,24 @@ fn preview_data_root_under(support_directory: &Path, source_root: &Path) -> Path
         .join("Forkyard")
         .join("previews")
         .join(preview_identifier(source_root))
+}
+
+/// A pinned helper no longer lives in the GUI bundle. Identify the workspace
+/// by its canonical location, even after a backend restart from another app.
+pub fn is_preview_workspace(root: &Path) -> bool {
+    cfg!(target_os = "macos")
+        && dirs::data_local_dir().is_some_and(|support| is_preview_under(&support, root))
+}
+
+fn is_preview_under(support: &Path, root: &Path) -> bool {
+    root.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(PREVIEW_PREFIX))
+        .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        && support
+            .join("Forkyard/previews")
+            .canonicalize()
+            .is_ok_and(|previews| root.parent() == Some(previews.as_path()))
 }
 
 fn run(command: &mut Command, description: &str) -> Result<()> {
@@ -349,6 +369,21 @@ fn handle_preview(options: &Options, root: &Path, data_root: &Path) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_generated_preview_workspaces_retire_their_helpers() {
+        let dir = tempfile::tempdir().unwrap();
+        let support = dir.path().canonicalize().unwrap();
+        let root = preview_data_root_under(&support, Path::new("/checkout"));
+        fs::create_dir_all(&root).unwrap();
+        assert!(is_preview_under(&support, &root));
+        assert!(!is_preview_under(&support, &support.join("Forkyard")));
+        assert!(!is_preview_under(&support, &root.with_file_name("custom")));
+        assert!(!is_preview_under(
+            &support,
+            &support.join(root.file_name().unwrap())
+        ));
+    }
 
     #[test]
     fn preview_metadata_is_required_to_be_valid_and_stays_with_its_bundle() {

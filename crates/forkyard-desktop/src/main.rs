@@ -156,6 +156,9 @@ fn run() -> anyhow::Result<()> {
 fn open_workspace(data_root: std::path::PathBuf, attach: bool, hidden: bool) -> anyhow::Result<()> {
     forkyard_menubar::links::listen();
     let preview = preview::preview_profile()?.is_some();
+    let _viewer = preview::is_preview_workspace(&data_root)
+        .then(|| forkyard_protocol::service::preview_viewer(&data_root))
+        .transpose()?;
     let name = if preview {
         "Forkyard Preview"
     } else {

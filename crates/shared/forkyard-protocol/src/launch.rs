@@ -44,8 +44,8 @@ pub fn pin_executable(root: &Path, executable: &Path, role: &str) -> Result<Path
         let bundle = directory.join(format!("{name}.app"));
         let info = bundle.join("Contents/Info.plist");
         if !info.exists() {
-            let identity = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
-            let identifier = format!("ai.forkyard.{role}.{}", &identity[..16]);
+            install_service_icon(executable, &bundle)?;
+            let identifier = service_identifier(root, role, is_installed_workspace(root));
             fs::write(
                 &info,
                 format!(
@@ -55,6 +55,7 @@ pub fn pin_executable(root: &Path, executable: &Path, role: &str) -> Result<Path
 <key>CFBundleIdentifier</key><string>{identifier}</string>
 <key>CFBundleName</key><string>{name}</string>
 <key>CFBundleExecutable</key><string>forkyard-{role}</string>
+<key>CFBundleIconFile</key><string>Forkyard</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><true/>
@@ -74,6 +75,58 @@ pub fn pin_executable(root: &Path, executable: &Path, role: &str) -> Result<Path
         }
     }
     Ok(destination)
+}
+
+/// macOS keeps every identifier that has used the local network in its privacy
+/// list for good, and looks them all up again whenever an app is registered.
+/// Previews and tests make workspaces all the time, so they share one identifier
+/// per service. The installed workspace keeps the one it was given permission under.
+#[cfg(target_os = "macos")]
+fn service_identifier(root: &Path, role: &str, installed: bool) -> String {
+    if !installed {
+        return format!("ai.forkyard.{role}.isolated");
+    }
+    let identity = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
+    format!("ai.forkyard.{role}.{}", &identity[..16])
+}
+
+#[cfg(target_os = "macos")]
+fn is_installed_workspace(root: &Path) -> bool {
+    dirs::data_local_dir().is_some_and(|support| {
+        let installed = support.join("Forkyard");
+        // The backend is handed its folder with every link in it followed.
+        root == installed
+            || matches!((root.canonicalize(), installed.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn install_service_icon(executable: &Path, bundle: &Path) -> Result<()> {
+    let resources = bundle.join("Contents/Resources");
+    fs::create_dir_all(&resources)?;
+    let icon = resources.join("Forkyard.icns");
+    // The Preview supplies the backend icon, and the pinned backend supplies
+    // the host icon. Copy it before signing so each bundle is self-contained.
+    let source = executable
+        .parent()
+        .filter(|p| p.ends_with("Contents/MacOS"))
+        .map(|p| p.with_file_name("Resources").join("Forkyard.icns"));
+    if let Some(source) = source
+        && source.try_exists()?
+    {
+        fs::copy(source, icon)?;
+    } else {
+        // A bare cargo build has no Resources folder. An ICNS ic10 entry
+        // contains the original 1024px PNG, with big-endian record lengths.
+        let png = include_bytes!("../../../../assets/forkyard-icon.png");
+        let mut bytes = Vec::from(*b"icns");
+        bytes.extend((png.len() as u32 + 16).to_be_bytes());
+        bytes.extend(b"ic10");
+        bytes.extend((png.len() as u32 + 8).to_be_bytes());
+        bytes.extend(png);
+        fs::write(icon, bytes)?;
+    }
+    Ok(())
 }
 
 /// Where [`pin_executable`] keeps a pinned build inside its directory.
@@ -212,6 +265,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_installed_workspace_has_an_identifier_of_its_own() {
+        let [one, two] = ["/data/one", "/data/two"].map(Path::new);
+        for role in ["backend", "session-host"] {
+            assert_eq!(
+                service_identifier(one, role, false),
+                service_identifier(two, role, false)
+            );
+            assert_ne!(
+                service_identifier(one, role, true),
+                service_identifier(one, role, false)
+            );
+        }
+        assert_ne!(
+            service_identifier(one, "backend", false),
+            service_identifier(one, "session-host", false)
+        );
+        // Changing this would make macOS ask for local network access again.
+        assert_eq!(
+            service_identifier(
+                Path::new("/Users/me/Library/Application Support/Forkyard"),
+                "session-host",
+                true
+            ),
+            "ai.forkyard.session-host.f1536a26ae3a0170"
+        );
+        assert!(!is_installed_workspace(one));
+        assert!(is_installed_workspace(
+            &dirs::data_local_dir().unwrap().join("Forkyard")
+        ));
+    }
+
+    #[test]
     fn pinning_preserves_the_packaged_backend_signature() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let workspace = temp.path().join("workspace");
@@ -223,6 +308,7 @@ mod tests {
         fs::create_dir_all(binary.parent().unwrap())?;
         fs::write(&gui, b"GUI fixture")?;
         fs::copy("/usr/bin/true", &binary)?;
+        install_service_icon(Path::new("/usr/bin/true"), &helper)?;
         fs::write(
             helper.join("Contents/Info.plist"),
             include_bytes!("../../../../packaging/macos/Backend-Info.plist"),
@@ -252,14 +338,24 @@ mod tests {
         assert!(attributes.status.success());
         assert!(!String::from_utf8_lossy(&attributes.stdout).contains("quarantine"));
         assert_eq!(fs::read(&pinned)?, fs::read(&binary)?);
-        assert!(
-            Command::new("/usr/bin/codesign")
-                .args(["--verify", "--strict"])
-                .arg(pinned.ancestors().nth(3).unwrap())
-                .status()?
-                .success()
-        );
         assert_eq!(pin_executable(&workspace, &gui, "backend")?, pinned);
+        let host = pin_executable(&workspace, &pinned, "session-host")?;
+        let icon = fs::read(helper.join("Contents/Resources/Forkyard.icns"))?;
+        for service in [&pinned, &host] {
+            let contents = service.ancestors().nth(2).unwrap();
+            assert_eq!(fs::read(contents.join("Resources/Forkyard.icns"))?, icon);
+            assert!(
+                fs::read_to_string(contents.join("Info.plist"))?
+                    .contains("<key>CFBundleIconFile</key><string>Forkyard</string>")
+            );
+            assert!(
+                Command::new("/usr/bin/codesign")
+                    .args(["--verify", "--strict"])
+                    .arg(contents.parent().unwrap())
+                    .status()?
+                    .success()
+            );
+        }
         Ok(())
     }
 }

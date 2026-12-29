@@ -77,6 +77,15 @@ final class CompanionConnection: ObservableObject {
     private var retryDelay: Double = 1
     private var transport: URLSession?
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if ScreenshotWorkspace.enabled {
+            sessions = ScreenshotWorkspace.sessions
+            configured = true
+            online = true
+            status = "Connected"
+            return
+        }
+        #endif
         let saved = ConnectionSettings(endpoint: UserDefaults.standard.string(forKey: "endpoint") ?? "", token: PairingStore.load())
         if (try? saved.validatedURL()) != nil { settings = saved; configured = true; status = "Connecting…" }
     }
@@ -106,6 +115,12 @@ final class CompanionConnection: ObservableObject {
         for continuation in waiting.values { continuation.resume(throwing: CompanionError(message:"Connection closed. Refresh before retrying an action.")) }
     }
     func tick() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if ScreenshotWorkspace.enabled {
+            detail = ScreenshotWorkspace.detail(for: selectedSession)
+            return
+        }
+        #endif
         guard configured, Date() >= retryAt else { return }
         let current = generation
         let wasOnline = online
@@ -187,7 +202,7 @@ final class CompanionConnection: ObservableObject {
         let value = try await rpc("snapshot", requested.map { ["session_id":.string($0)] } ?? [:])
         guard current == generation else { throw CancellationError() }
         let snapshot = try JSONDecoder.companion.decode(Snapshot.self, from:JSONEncoder().encode(value))
-        guard snapshot.protocolVersion == 1 else { throw CompanionError(message:"Update Forkyard Companion to connect to this desktop.") }
+        guard snapshot.protocolVersion == 1 else { throw CompanionError(message:"Update Forkyard on this device to connect to this desktop.") }
         pushAvailable = snapshot.pushAvailable
         pushError = snapshot.pushError
         if let environment = snapshot.pushEnvironment, environment != push.environment {

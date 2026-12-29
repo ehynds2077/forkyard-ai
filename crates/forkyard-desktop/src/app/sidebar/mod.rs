@@ -119,19 +119,11 @@ impl ForkyardApp {
     }
 
     fn set_sidebar_item_hidden(&mut self, item: SidebarItem, hidden: bool) {
-        let mut next = self.view_settings.clone();
-        next.set_hidden(item, hidden);
-        match next.save(&self.controller.data_root) {
-            Ok(()) => {
-                self.view_settings = next;
-                if hidden {
-                    self.notice = Some(Notice::new(format!(
-                        "{} is hidden. To show it again, right-click Dashboard or open Settings → View.",
-                        item.label(),
-                    )));
-                }
-            }
-            Err(error) => self.controller.notice = Some(format!("{error:#}")),
+        if self.update_view_settings(|view| view.set_hidden(item, hidden)) && hidden {
+            self.notice = Some(Notice::new(format!(
+                "{} is hidden. To show it again, right-click Dashboard or open Settings → View.",
+                item.label(),
+            )));
         }
     }
 }

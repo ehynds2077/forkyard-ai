@@ -54,8 +54,7 @@ final class AppBadge: ObservableObject {
         count = max(0, defaults.integer(forKey: "appBadgeCount"))
     }
 
-    // The v1 desktop snapshot exposes activity labels, not an unread counter.
-    // Match desktop waiting_count: Attention, Ready, and Offline agent sessions.
+    // Match desktop waiting_count, including read state and async questions.
     // A session counts once regardless of how many requests it contains.
     static func waitingCount(_ sessions: [SessionSummary]) -> Int {
         SessionOrganization(sessions: sessions, mode: .dashboard).count(.waiting)
@@ -162,7 +161,7 @@ struct BadgeSettingsSection: View {
         } header: {
             Text("App icon badge")
         } footer: {
-            Text("Counts agents waiting for you, including finished runs, requests for input, and disconnected sessions. Updates while Forkyard is open. Enable push notifications below to also receive updates when the app is closed.")
+            Text("Counts agents waiting for you, including unread results and disconnected sessions. Updates while Forkyard is open. Enable push notifications below to also receive updates when the app is closed.")
         }
     }
 }

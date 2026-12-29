@@ -255,6 +255,50 @@ pub fn template(index: usize) -> Graph {
     g
 }
 
+fn place(graph: &mut Graph, mut n: Node) {
+    while graph
+        .nodes
+        .iter()
+        .any(|a| (a.x - n.x).abs() < 184 && (a.y - n.y).abs() < 112)
+    {
+        n.y += Y;
+    }
+    graph.nodes.push(n);
+}
+
+/// Add a destination and its wire in the same undoable inspector edit.
+pub(super) fn add_destination(
+    g: &mut Graph,
+    from: u32,
+    no: bool,
+    kind: Kind,
+) -> Result<(), String> {
+    if g.nodes.len() >= 96 || g.edges.len() >= 192 {
+        return Err("This workflow is full".into());
+    }
+    let source = g.node(from).ok_or("Missing step")?;
+    let id = g.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+    let y = source.y
+        + if source.kind != Kind::Branch {
+            0
+        } else if no {
+            Y / 2
+        } else {
+            -Y / 2
+        };
+    let step = Node::new(id, kind, kind.label(), source.x + X, y);
+    place(g, step);
+    let last = g.nodes.last().unwrap();
+    if last.x.unsigned_abs() > 100000 || last.y.unsigned_abs() > 100000 || id >= 1_000_000 {
+        g.nodes.pop();
+        return Err("Arrange this workflow before adding steps".into());
+    }
+    if let Err(error) = g.connect(Edge { from, to: id, no }) {
+        g.nodes.pop();
+        return Err(error.to_string());
+    }
+    Ok(())
+}
 pub struct Document {
     pub graph: Graph,
     pub id: Uuid,
@@ -357,16 +401,7 @@ impl Document {
         }
         let before = self.graph.clone();
         let id = self.next_id();
-        let mut n = Node::new(id, kind, kind.label(), x, y);
-        while self
-            .graph
-            .nodes
-            .iter()
-            .any(|a| (a.x - x).abs() < 184 && (a.y - n.y).abs() < 112)
-        {
-            n.y += Y;
-        }
-        self.graph.nodes.push(n);
+        place(&mut self.graph, Node::new(id, kind, kind.label(), x, y));
         self.selected = BTreeSet::from([id]);
         self.checkpoint(before, None);
     }
@@ -429,6 +464,29 @@ impl Document {
     }
 }
 
+pub(super) fn sample_result(n: &Node) -> String {
+    if n.one_shot() && !n.options.fields.is_empty() {
+        n.options
+            .schema()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, ty)| {
+                (
+                    name,
+                    match ty.as_str() {
+                        "list" => serde_json::json!(["Example check"]),
+                        "number" => serde_json::json!(1),
+                        "boolean" => serde_json::json!(true),
+                        _ => serde_json::json!("Simulated output"),
+                    },
+                )
+            })
+            .collect::<serde_json::Value>()
+            .to_string()
+    } else {
+        "Simulated success".into()
+    }
+}
 pub fn tick(run: &mut Run) {
     let batch: Vec<_> = run
         .graph
@@ -438,27 +496,7 @@ pub fn tick(run: &mut Run) {
         .collect();
     for id in batch {
         let n = run.graph.node(id).unwrap();
-        let result = if n.one_shot() && !n.options.fields.is_empty() {
-            n.options
-                .schema()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(name, ty)| {
-                    (
-                        name,
-                        match ty.as_str() {
-                            "list" => serde_json::json!(["Example check"]),
-                            "number" => serde_json::json!(1),
-                            "boolean" => serde_json::json!(true),
-                            _ => serde_json::json!("Simulated output"),
-                        },
-                    )
-                })
-                .collect::<serde_json::Value>()
-                .to_string()
-        } else {
-            "Simulated success".into()
-        };
+        let result = sample_result(n);
         run.finish(id, true, result);
     }
     for n in &run.graph.nodes {
@@ -502,5 +540,23 @@ mod tests {
         assert_eq!(doc.graph.nodes.len(), 8);
         doc.history(true);
         assert_eq!(doc.graph, template(1));
+    }
+
+    #[test]
+    fn build_a_condition_with_only_inspector_actions() {
+        let mut g = template(2);
+        add_destination(&mut g, 1, false, Kind::Branch).unwrap();
+        g.nodes[1].options.condition.value = "bug".into();
+        add_destination(&mut g, 2, false, Kind::Agent).unwrap();
+        add_destination(&mut g, 2, true, Kind::Approval).unwrap();
+        g.validate(None).unwrap();
+        assert!(g.nodes[2].y < g.nodes[3].y);
+        let before = g.clone();
+        assert!(add_destination(&mut g, 2, true, Kind::Start).is_err());
+        assert_eq!(g, before);
+        let yes = Run::new(g.clone(), "fix bug".into(), 0);
+        let no = Run::new(g, "feature".into(), 0);
+        assert_eq!(yes.steps[&3].phase, Phase::Ready);
+        assert_eq!(no.steps[&4].phase, Phase::Ready);
     }
 }

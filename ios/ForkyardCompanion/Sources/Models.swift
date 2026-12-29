@@ -60,7 +60,16 @@ struct SessionSummary: Decodable, Identifiable {
     var canPause: Bool? = nil
     var projectInactive: Bool? = nil
     var projectColor: [UInt8]? = nil
+    var working: Bool? = nil
+    var seen: Bool? = nil
     var isPaused: Bool { paused ?? (status == "Paused") }
+    var providerName: String {
+        switch provider {
+        case "claude": return "Claude Code"
+        case "opencode", "open_code": return "OpenCode"
+        default: return provider.capitalized
+        }
+    }
 }
 struct SessionDetail: Decodable, Identifiable {
     let id: String

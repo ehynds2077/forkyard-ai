@@ -8,7 +8,8 @@ final class SessionPauseTests: XCTestCase {
         XCTAssertTrue(session.isPaused)
         XCTAssertEqual(session.canPause, true)
         let organization = SessionOrganization(sessions: [session], mode: .dashboard)
-        XCTAssertEqual(organization.statusSections.map(\.group), [.paused])
+        XCTAssertEqual(organization.statusSections.map(\.group), [.other])
+        XCTAssertEqual(organization.count(.paused), 1)
         XCTAssertEqual(organization.count(.waiting), 0)
         XCTAssertTrue(session.running)
     }

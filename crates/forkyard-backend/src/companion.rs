@@ -537,6 +537,7 @@ impl Controller {
                 "project_color":colors.get(&s.project_id),
                 "project_inactive":project.is_some_and(|p| p.inactive),
                 "provider":s.provider, "kind":s.kind, "status":activity.label, "detail":activity.detail,
+                "working":activity.working, "seen":activity.seen,
                 "needs_attention":activity.group == activity::Group::Attention, "pending_count":requests+questions,
                 "running":self.runtime.is_running(s.id), "paused":s.paused,
                 "can_pause":self.can_pause_session(s.id)})
@@ -1078,6 +1079,12 @@ mod tests {
         assert_eq!(result["session"]["paused"], false);
         assert_eq!(result["session"]["status"], "Ready");
         assert_eq!(session_activity::waiting_count(&controller), 1);
+        assert_eq!(result["session"]["seen"], false);
+        assert_eq!(result["session"]["working"], false);
+        controller.workspace.session_mut(session).unwrap().seen = true;
+        let snapshot = controller.companion_snapshot(&json!({})).unwrap();
+        assert_eq!(snapshot["sessions"][0]["seen"], true);
+        assert_eq!(session_activity::waiting_count(&controller), 0);
         assert!(
             !Store::new(directory.path().join("workspace.json"))
                 .load()
@@ -1092,10 +1099,9 @@ mod tests {
         wait_for(&mut controller, |c| {
             c.runtime.chat_state(session).unwrap().can_steer
         });
-        assert_eq!(
-            controller.companion_snapshot(&json!({})).unwrap()["sessions"][0]["can_pause"],
-            false
-        );
+        let snapshot = controller.companion_snapshot(&json!({})).unwrap();
+        assert_eq!(snapshot["sessions"][0]["working"], true);
+        assert_eq!(snapshot["sessions"][0]["can_pause"], false);
         assert!(controller.handle_companion(&request(true)).is_err());
         assert!(!controller.workspace.session(session).unwrap().paused);
         assert_eq!(

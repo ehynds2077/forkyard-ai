@@ -275,6 +275,33 @@ fn timeline_keeps_gaps_and_the_tree_follows_session_parentage() {
 }
 
 #[test]
+fn every_extension_header_toggles_a_favorite_without_navigating() {
+    let w = sample();
+    for id in Builtin::ALL {
+        for width in [360., 1024.] {
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            let mut host = Host::default();
+            let mut selected = None;
+            let mut frame = |favorite, click| {
+                render_frame(&ctx, width, click, |ui| {
+                    let mut navigation = Controls::default();
+                    navigation.favorite = Some(favorite);
+                    host.show_sample(ui, id, &w, &mut selected, &mut navigation, state);
+                    assert!(navigation.clicked.is_none());
+                    navigation.favorite
+                })
+            };
+            frame(false, None);
+            let outline = frame(false, None).0["☆"];
+            assert_eq!(frame(false, Some(outline)).1, Some(true));
+            let filled = frame(true, None).0["★"];
+            assert_eq!(frame(true, Some(filled)).1, Some(false));
+        }
+    }
+}
+
+#[test]
 fn populated_monitors_fit_compact_and_wide_panes() {
     let w = sample();
     for width in [320., 560., 780., 910., 1300.] {
@@ -285,7 +312,7 @@ fn populated_monitors_fit_compact_and_wide_panes() {
             let mut selected = None;
             let mut frame = |click| {
                 render_frame(&ctx, width, click, |ui| {
-                    host.show_sample(ui, id, &w, &mut selected, state);
+                    host.show_sample(ui, id, &w, &mut selected, &mut Controls::default(), state);
                     None::<()>
                 })
                 .0
@@ -328,7 +355,14 @@ fn token_canvas_and_chart_actions_switch_views_and_return() {
     let mut selected = None;
     let mut frame = |click| {
         render_frame(&ctx, 1024., click, |ui| {
-            host.show_sample(ui, Builtin::TokenUsage, &w, &mut selected, state);
+            host.show_sample(
+                ui,
+                Builtin::TokenUsage,
+                &w,
+                &mut selected,
+                &mut Controls::default(),
+                state,
+            );
             None::<()>
         })
         .0
@@ -384,6 +418,47 @@ fn workflow_rehearsal_and_approval_emit_no_host_actions() {
         render(Some(labels["Approve"]));
         assert!(render(None).contains_key("Run complete"));
     }
+}
+
+#[test]
+fn workflow_inspector_separates_manual_trigger_and_agent_controls() {
+    let ctx = egui::Context::default();
+    theme::install(&ctx);
+    let mut editor = renderer::workflow::Editor::default();
+    let mut selected = None;
+    let workspace = sample();
+    let mut render = |click| {
+        let (labels, event) = render_frame(&ctx, 960., click, |ui| {
+            editor.show(
+                ui,
+                renderer::workflow::Input::new(&workspace, &[], false),
+                &mut selected,
+                &mut Controls::default(),
+            )
+        });
+        assert!(event.is_none());
+        labels
+    };
+    render(None);
+    let first = render(None);
+    render(Some(first["New task"]));
+    render(None);
+    let trigger = render(None);
+    assert!(trigger.contains_key("Manual task") && trigger.contains_key("SAMPLE TASK"));
+    assert!(!trigger.contains_key("AGENT MODE"));
+    // The trigger inspector also lists the destination names.
+    render(Some(trigger["Close"]));
+    render(None);
+    let canvas = render(None);
+    render(Some(canvas["Build the UI"]));
+    render(None);
+    let agent = render(None);
+    assert!(agent.contains_key("AGENT MODE") && agent.contains_key("INSTRUCTIONS"));
+    assert!(!agent.contains_key("SAMPLE TASK"));
+    assert!(!agent.contains_key("Direct API · no tools"));
+    assert!(!agent.contains_key("NEXT STEPS"));
+    render(Some(agent["Connections"]));
+    assert!(render(None).contains_key("NEXT STEPS"));
 }
 
 #[test]

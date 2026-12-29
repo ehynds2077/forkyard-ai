@@ -10,7 +10,7 @@ struct SessionActivityView: View {
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } } label: {
                 HStack(spacing: 8) {
-                    if online { ProgressView().controlSize(.small).tint(.blue) }
+                    if online { ProgressView().controlSize(.small).tint(Yard.live) }
                     else { Image(systemName: "wifi.slash").foregroundStyle(.secondary) }
                     Text(online ? activity?.summary ?? session.status : "Reconnecting…")
                         .font(.caption.weight(.semibold)).lineLimit(1)
@@ -32,7 +32,7 @@ struct SessionActivityView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         if let message = activity?.message, !message.isEmpty {
                             Text(ChatMessageFormatting.attributed(message)).font(.caption)
-                                .textSelection(.enabled).tint(.blue)
+                                .textSelection(.enabled).tint(Yard.accent)
                         }
                         if let activity, !activity.steps.isEmpty {
                             ForEach(activity.steps) { step in
@@ -64,6 +64,6 @@ struct SessionActivityView: View {
             }
         }
         .padding(.horizontal, 16)
-        .background(Color(.secondarySystemBackground))
+        .background(Yard.surface)
     }
 }

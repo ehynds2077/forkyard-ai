@@ -24,6 +24,8 @@ On macOS, a Preview is a separate app with its own data, so you can work on Fork
 
 Run it again after each change. Every checkout has its own Preview, with data under `~/Library/Application Support/Forkyard/previews/`. A Preview starts with no projects, but its agents use your normal accounts and can edit any folder you give them.
 
+After the last Preview window closes, an unused backend exits after 15 seconds without a client request. The session host exits after another 15 seconds. Reopening during this time reuses any helpers still running. Open agents, terminals, mobile service and pending work keep the Preview running. Your saved Preview data stays on disk, and the installed workspace keeps its services running as usual.
+
 | Option | Effect |
 | --- | --- |
 | `--hidden` | Runs without a window. It quits after 30 minutes without a screenshot |
@@ -75,10 +77,16 @@ The app icon is drawn by a script; see [assets](../assets/README.md).
 
 ## Landing page
 
-Run `sh scripts/build-site.sh` from the repository root, then
-`python3 -m http.server 8000 --bind 127.0.0.1 --directory target/site`.
-Visit [the local preview](http://127.0.0.1:8000/) and rebuild after edits.
+The landing page uses Astro and Node 24. Run `npm ci` and `npm run dev` in
+`site/` to preview edits. Run `sh scripts/build-site.sh` from the repository
+root for a production build in `target/site`. Set `SITE_URL` to the full URL,
+including any path prefix, to test a different host.
 
-The static site uses the version in `Cargo.toml` for both installer links and
-the screenshots in [images](images) for the tour. Publish only `target/site`
-after the corresponding GitHub release has both downloads.
+The tour imports the README [screenshots](images). During the build Astro
+checks the latest public GitHub release for both installers. If either is
+missing or the build is offline, both buttons lead to the releases page.
+Run `node --test` in `site/` to check the download links.
+
+The [Pages workflow](../.github/workflows/pages.yml) deploys the public
+`site` branch when it changes. After a successful desktop release it builds
+the site from public `main` to pick up the latest downloads.

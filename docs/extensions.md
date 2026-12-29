@@ -224,9 +224,11 @@ a guest. Keep extension preferences separate from shared project state.
 
 ## Integration and authoring
 
-Initially open extension workspaces from the quick switcher (⌘K or Ctrl+K).
-Allow optional sidebar shortcuts. Keep the existing session tab registry
-independent. Additional locations can follow as the examples require them.
+Open extension workspaces from the sidebar’s **⋯** menu or the quick switcher
+(⌘K or Ctrl+K). The desktop adds a star to the shared workspace header.
+Starred views appear below **Dashboard** in the order of `Builtin::ALL`.
+Keep each view’s `Builtin::id` stable across title changes so its shortcut
+survives an update. The session tab registry remains independent.
 
 | Location | Example |
 | --- | --- |

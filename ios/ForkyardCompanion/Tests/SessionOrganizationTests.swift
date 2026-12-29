@@ -1,7 +1,20 @@
 import XCTest
+import UIKit
 @testable import ForkyardCompanion
 
 final class SessionOrganizationTests: XCTestCase {
+    func testBothShiftsBundleTheSharedArtworkAndFonts() {
+        let artwork = ["mark-day", "mark-night", "background-day", "background-night"] + AgentArt.allCases.map(\.rawValue)
+        for name in artwork { XCTAssertNotNil(UIImage(named: name), name) }
+        for name in ["Geist-Regular", "IBMPlexMono-Medium"] { XCTAssertNotNil(UIFont(name: name, size: 16), name) }
+    }
+
+    func testAgentArtworkMatchesDesktopUUIDModuloThree() {
+        XCTAssertEqual(AgentArt(sessionID: "ffffffff-ffff-ffff-ffff-ffffffffffff"), .sunglasses)
+        XCTAssertEqual(AgentArt(sessionID: "10000000-0000-0000-0000-000000000000"), .headphones)
+        XCTAssertEqual(AgentArt(sessionID: "10000000-0000-0000-0000-000000000001"), .beanie)
+    }
+
     private func session(_ id: String, title: String? = nil, project: String = "Forkyard", status: String = "Ready",
                          kind: String = "agent", attention: Bool = false, running: Bool = true,
                          detail: String = "") -> SessionSummary {
@@ -44,13 +57,27 @@ final class SessionOrganizationTests: XCTestCase {
                         session("terminal", status: "Shell running", kind: "terminal"),
                         session("archived", status: "Archived")]
         let dashboard = SessionOrganization(sessions: sessions, mode: .dashboard)
-        XCTAssertEqual(dashboard.statusSections.map(\.group), [.attention, .ready, .working, .disconnected, .paused])
-        XCTAssertEqual(dashboard.statusSections[1].sessions.map(\.id), ["ready-a", "ready-z"])
+        XCTAssertEqual(dashboard.statusSections.map(\.group), [.waiting, .working, .other])
+        XCTAssertEqual(dashboard.statusSections[0].sessions.map(\.id), ["question", "ready-a", "ready-z", "offline"])
         XCTAssertEqual(dashboard.visible.map(\.id), ["question", "ready-a", "ready-z", "work", "offline", "paused"])
         let projects = SessionOrganization(sessions: sessions, mode: .projects)
-        XCTAssertEqual(projects.projectSections.map(\.name), ["Forkyard", "Alpha", "Zulu"])
+        XCTAssertEqual(projects.projectSections.map(\.name), ["Alpha", "Forkyard", "Zulu"])
         XCTAssertTrue(projects.visible.contains { $0.id == "terminal" })
         XCTAssertFalse(projects.visible.contains { $0.id == "archived" })
+    }
+
+    func testDesktopReadStateAndAsyncQuestionsMatchDashboardAndBadge() throws {
+        let wire = #"{"id":"1","title":"Search","project":"Mobile","provider":"opencode","kind":"agent","status":"Ready","detail":"","needs_attention":false,"pending_count":0,"running":true,"working":false,"seen":true}"#
+        let read = try JSONDecoder.companion.decode(SessionSummary.self, from: Data(wire.utf8))
+        XCTAssertEqual(read.providerName, "OpenCode")
+        var question = session("async", status: "Working · Needs input", attention: true)
+        XCTAssertEqual(question.dashboardGroup, .working)
+        question.working = true
+        let dashboard = SessionOrganization(sessions: [read, question, session("new")], mode: .dashboard)
+        XCTAssertEqual(dashboard.statusSections.map(\.group), [.waiting, .working, .lounging])
+        XCTAssertEqual(dashboard.count(.waiting), 1)
+        XCTAssertEqual(dashboard.count(.working), 1)
+        XCTAssertEqual(dashboard.count(.attention), 1)
     }
 
     func testWaitingCountsAgentsOnceAndStatusFilterCountsRemainAvailable() {

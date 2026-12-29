@@ -1,9 +1,6 @@
 import SwiftUI
 
 struct SessionView: View {
-    // A deep blue keeps white text readable in both appearances; the system
-    // blue becomes too light for white body text in dark mode.
-    static let userMessageBackground = Color(red: 37.0/255, green: 99.0/255, blue: 235.0/255)
     let sessionID: String
     var opensQuestions = false
     @EnvironmentObject private var connection: CompanionConnection
@@ -16,15 +13,17 @@ struct SessionView: View {
     var body: some View {
         VStack(spacing:0) {
             if let session {
-                if session.kind == "agent" && session.activityGroup == .working {
+                if session.kind == "agent" && session.dashboardGroup == .working {
                     if tab != "Chat" {
                         SessionActivityView(session: session, activity: detail?.activity, online: connection.online)
                     }
                 } else { HStack {
-                    Label(session.status, systemImage:session.needsAttention ? "hand.raised.fill" : "circle.fill")
-                        .foregroundStyle(session.needsAttention ? .orange : .secondary)
+                    ProjectBadge(name: session.project, rgb: session.projectColor)
+                    if tab != "Questions" || session.pendingCount == 0 {
+                        Text(session.status).foregroundStyle(session.dashboardGroup.color)
+                    }
                     Spacer()
-                    Text(session.provider.capitalized).foregroundStyle(.secondary)
+                    Text(session.providerName).foregroundStyle(Yard.subtle)
                 }.font(.caption).padding(.horizontal).padding(.top,8) }
             }
             Picker("View", selection:$tab) {
@@ -44,7 +43,7 @@ struct SessionView: View {
                             Spacer()
                             Image(systemName: "chevron.right")
                         }.padding().frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                            .background(Yard.selection, in: RoundedRectangle(cornerRadius: 14))
                     }.buttonStyle(.plain).padding(.horizontal).padding(.bottom, 8)
                 }
                 switch tab {
@@ -58,6 +57,7 @@ struct SessionView: View {
                                        description:Text("Session details will update when your computer is available."))
             }
         }
+        .background(Yard.canvas)
         .navigationTitle(session?.title ?? "Session").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -80,6 +80,12 @@ struct SessionView: View {
         }
         .onChange(of: detail?.responseKeys, initial: true) { _, keys in
             if let keys { responses.reconcile(keys: Set(keys)) }
+            #if DEBUG && targetEnvironment(simulator)
+            if ScreenshotWorkspace.enabled, let question = detail?.questions.first,
+               let answer = question.options?.last {
+                responses.drafts[question.responseKey] = ["answer": answer]
+            }
+            #endif
         }
     }
     private func chat(_ detail: SessionDetail) -> some View {
@@ -96,13 +102,18 @@ struct SessionView: View {
                     }
                     ForEach(detail.messages) { message in
                         VStack(alignment:.leading,spacing:8) {
-                            Text(message.role == "user" ? "YOU" : message.role == "assistant" ? "AGENT" : "ACTIVITY")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(message.role == "user" ? Color.white.opacity(0.9) : .secondary)
+                            HStack(spacing: 7) {
+                                if message.role == "assistant" {
+                                    AgentArt(sessionID: sessionID).figure(height: 17).accessibilityHidden(true)
+                                }
+                                Text(message.role == "user" ? "YOU" : message.role == "assistant" ? session?.providerName ?? "AGENT" : "ACTIVITY")
+                                    .font(Yard.label)
+                                    .foregroundStyle(message.role == "user" ? Yard.accent : Yard.live)
+                            }
                             Text(ChatMessageFormatting.attributed(message.text)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
-                                .foregroundStyle(message.role == "user" ? Color.white : .primary)
-                                .tint(message.role == "user" ? .white : .blue)
-                        }.padding(14).background(message.role == "user" ? Self.userMessageBackground : Color(.secondarySystemBackground),
+                                .font(Yard.geist(16)).foregroundStyle(Yard.body)
+                                .tint(Yard.accent)
+                        }.padding(14).background(message.role == "user" ? Yard.chat : Yard.surface,
                                                  in:RoundedRectangle(cornerRadius:16))
                     }
                     ForEach(detail.queuedMessages ?? []) { message in
@@ -116,7 +127,7 @@ struct SessionView: View {
                                 Task { _ = await connection.perform("cancel_message",session:sessionID,params:["message_id":.string(message.id)]) }
                             }.font(.caption).disabled(!connection.online || connection.busy || message.sending)
                         }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
-                            .background(Color.blue.opacity(0.06),in:RoundedRectangle(cornerRadius:16))
+                            .background(Yard.raised,in:RoundedRectangle(cornerRadius:16))
                     }
                 }.padding()
             }.defaultScrollAnchor(.bottom)
@@ -143,7 +154,7 @@ struct SessionView: View {
             }
             // Keep live activity beneath the conversation and directly above
             // the composer, including while the keyboard is visible.
-            if let session, session.kind == "agent" && session.activityGroup == .working {
+            if let session, session.kind == "agent" && session.dashboardGroup == .working {
                 SessionActivityView(session: session, activity: detail.activity, online: connection.online)
             }
             MessageComposerInput(composer: composer, enabled: connection.online && !connection.busy) { message in
@@ -166,10 +177,10 @@ struct TerminalView: View {
             if let terminal {
                 ScrollView([.horizontal,.vertical]) {
                     Text(terminal.text.isEmpty ? " " : terminal.text)
-                        .font(.system(size:12,design:.monospaced)).foregroundStyle(Color(white:0.9))
+                        .font(.system(size:12,design:.monospaced)).foregroundStyle(Yard.body)
                         .textSelection(.enabled).fixedSize(horizontal:true,vertical:true)
                         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).padding(12)
-                }.background(Color(red:0.07,green:0.08,blue:0.1))
+                }.background(Yard.inset)
                 Text(terminal.running ? "Live screen · updates every 2 seconds" : "Terminal stopped")
                     .font(.caption2).foregroundStyle(.secondary).padding(6)
                 ScrollView(.horizontal,showsIndicators:false) {

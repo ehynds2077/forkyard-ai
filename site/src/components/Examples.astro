@@ -1,0 +1,47 @@
+---
+import editor from "../images/editor.png";
+import Detail from "./ScreenshotDetail.astro";
+---
+
+<section id="workflow" aria-labelledby="flow-name">
+  <div class="workflow-copy">
+    <h2 id="flow-name">Design your workflows. <span class="feature-label">Beta</span></h2>
+    <p>Connect agents, commands and approvals in the visual workflow editor. Branch on a test result or run steps in parallel, then rehearse before touching your repo.</p>
+  </div>
+  <div class="canvas">
+    <div class="graph">
+      <Detail image={editor} region={[282, 195, 958, 485]} alt="The Feature delivery template runs UI, API and test planning in parallel, then collects results for review and human sign-off."/>
+    </div>
+    <!-- On phones, carry the connection to the last two nodes onto a second line. -->
+    <div class="outcome">
+      <Detail image={editor} region={[850, 355, 388, 165]} alt=""/>
+    </div>
+    <svg viewBox="0 0 600 650" fill="none" stroke="#6287ad" stroke-width="2" aria-hidden="true">
+      <path d="M571 242H573Q586 242 586 256V458Q586 474 570 474H85Q69 474 69 490V537Q69 553 85 553H108"/>
+    </svg>
+  </div>
+</section>
+
+<style>
+  #workflow { background: #121416; border-top: 1px solid var(--rule); padding-top: clamp(64px, 7vw, 100px); overflow: hidden; }
+  .workflow-copy { width: min(87%, 820px); margin: auto; }
+  h2 { font-size: clamp(34px, 4.3vw, 57px); line-height: 1.04; letter-spacing: -.042em; font-weight: 680; }
+  .workflow-copy p {
+    color: #c2c5cb;
+    max-width: 650px;
+    margin: 22px auto 0;
+    font-size: 18px;
+    letter-spacing: -.01em;
+  }
+  .canvas { width: min(94%, 1180px); margin: 0 auto; mask-image: linear-gradient(transparent, black 16%, black 86%, transparent); }
+  .outcome, .canvas svg { display: none; }
+  @media (max-width: 760px) {
+    .canvas { position: relative; width: min(100%, 595px); aspect-ratio: 600 / 650; margin: 15px auto 24px; mask-image: linear-gradient(transparent, black 11%, black 94%, transparent); }
+    .graph { width: 159.667%; clip-path: inset(0 40.2% 0 0); }
+    .outcome { display: block; position: absolute; width: 64.667%; left: 17.666%; top: 72.77%; }
+    .canvas svg { display: block; position: absolute; width: 100%; inset: 0; }
+    .workflow-copy { text-align: left; }
+    .workflow-copy p { font-size: 17px; }
+    h2 { font-size: clamp(32px, 8.6vw, 46px); }
+  }
+</style>

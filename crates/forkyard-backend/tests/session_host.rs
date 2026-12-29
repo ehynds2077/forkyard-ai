@@ -165,6 +165,63 @@ impl Drop for Fixture {
     }
 }
 
+fn preview_control() -> ServiceControl {
+    ServiceControl {
+        preview_idle_timeout: Some(Duration::from_millis(100)),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn unused_preview_detaches_and_its_host_exits_after_the_last_viewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let viewer = forkyard_protocol::service::preview_viewer(root).unwrap();
+    let host = forkyard_session_host::HostThread::start(root, preview_control()).unwrap();
+    let backend = Server::bind(root, &std::env::current_exe().unwrap()).unwrap();
+    let worker = std::thread::spawn(move || backend.run(preview_control()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!worker.is_finished());
+    Client::read(root).unwrap().probe().unwrap();
+    drop(viewer);
+    wait(|| worker.is_finished());
+    worker.join().unwrap().unwrap();
+    wait(|| !root.join("session-host/endpoint.json").exists());
+    host.stop().unwrap();
+    assert!(!root.join("backend/endpoint.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_keeps_an_open_shell_even_without_a_viewer_or_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let viewer = forkyard_protocol::service::preview_viewer(root).unwrap();
+    let host = forkyard_session_host::HostThread::start(root, preview_control()).unwrap();
+    let mut server = Server::bind(root, &std::env::current_exe().unwrap()).unwrap();
+    let client = server.controller.runtime.host.clone();
+    let id = Uuid::new_v4();
+    server.controller.runtime.start_shell(id, root).unwrap();
+    let endpoint = server.endpoint.clone();
+    let worker = std::thread::spawn(move || server.run(preview_control()));
+    drop(viewer);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!worker.is_finished());
+    connection::exchange(
+        &endpoint,
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        BackendCommand::Detach,
+    )
+    .unwrap()
+    .result
+    .unwrap();
+    worker.join().unwrap().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    client.call::<()>(Command::StopShell(id)).unwrap();
+    host.stop().unwrap();
+}
+
 #[test]
 #[cfg(unix)]
 fn terminal_process_and_outage_output_survive_detach_and_backend_crash() {

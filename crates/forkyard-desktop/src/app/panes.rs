@@ -1,3 +1,5 @@
+mod tabs;
+
 use crate::{
     agent::questions,
     session::management::{self, SessionAction},
@@ -5,13 +7,14 @@ use crate::{
 };
 use anyhow::Result;
 use eframe::egui;
-use egui_tiles::{Container, ContainerKind, Tile, TileId, Tree, UiResponse};
+use egui_tiles::{Tile, TileId, Tree, UiResponse};
 use forkyard_core::{Project, ProjectId, Session, SessionId, SessionKind, SessionRole, Workspace};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
 };
+pub use tabs::{Place, Side, Tab};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionPane {
@@ -22,10 +25,20 @@ pub struct SessionPane {
     pub agent_view: AgentTab,
     #[serde(default)]
     pub terminal: Option<uuid::Uuid>,
+    /// The tabs in this pane's row, in order. Every tab of a session is in one
+    /// of its panes. Empty until the pane is first shown.
+    #[serde(default)]
+    tabs: Vec<Tab>,
     #[serde(default)]
     pub legacy_terminal_closed: bool,
     #[serde(skip)]
     pub reveal_terminal: bool,
+    /// Higher in the pane used last, which is where a new tab opens.
+    #[serde(skip)]
+    used: u64,
+    /// Where each of `tabs` was drawn, side by side without gaps.
+    #[serde(skip)]
+    tab_rects: Vec<egui::Rect>,
     #[serde(default)]
     version: u8,
 }
@@ -55,18 +68,15 @@ impl SessionPane {
             },
             version: 3,
             terminal: None,
+            tabs: vec![],
             legacy_terminal_closed: false,
             reveal_terminal: false,
+            used: 0,
+            tab_rects: vec![],
         }
     }
     pub fn terminal_id(&self) -> uuid::Uuid {
         self.terminal.unwrap_or(self.session)
-    }
-    fn duplicate(&self) -> Self {
-        Self {
-            id: uuid::Uuid::new_v4(),
-            ..self.clone()
-        }
     }
     fn migrate(&mut self, kind: SessionKind) {
         if self.version == 0 {
@@ -118,15 +128,190 @@ impl ViewRegistry {
 }
 
 pub enum PaneAction {
-    Split(TileId, SessionPane, ContainerKind),
+    /// Put a tab somewhere else, and show it there.
+    Move(Tab, Place),
+    /// Show a tab in the pane that has it.
+    Show(Tab),
+    /// The user turned to this pane.
+    Use(TileId),
+    /// Close a split. Its tabs move to the pane beside it.
     Close(TileId),
 }
 pub struct PaneBehavior<'a> {
     pub controller: &'a mut Controller,
     pub registry: &'a mut ViewRegistry,
     pub actions: &'a mut Vec<PaneAction>,
-    pub session_actions: &'a mut Vec<SessionAction>,
     pub has_splits: bool,
+}
+
+/// What the menu offers for a session, whichever of its panes is meant.
+pub(crate) fn session_menu(
+    ui: &mut egui::Ui,
+    id: SessionId,
+    controller: &Controller,
+) -> Option<SessionAction> {
+    let mut action = None;
+    if let Ok(session) = controller.workspace.session(id) {
+        action = management::menu(ui, session, controller);
+        ui.separator();
+    }
+    if let Ok(folders) = controller.workspace.working_folders(id)
+        && !folders.is_empty()
+    {
+        ui.menu_button("Folder", |ui| {
+            ui.set_width(300.0);
+            for folder in &folders {
+                let path = folder.display().to_string();
+                ui.add(
+                    egui::Label::new(egui::RichText::new(&path).small().color(theme::subtle()))
+                        .truncate(),
+                )
+                .on_hover_text(&path);
+                if ui.button("Copy folder path").clicked() {
+                    ui.ctx().copy_text(path);
+                    ui.close();
+                }
+            }
+        });
+    }
+    action
+}
+
+impl PaneBehavior<'_> {
+    /// One tab of a pane's row.
+    fn tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        pane: &mut SessionPane,
+        tab: &Tab,
+        terminals: &[forkyard_core::SessionTerminal],
+    ) {
+        let terminal = terminals.iter().find(|open| Some(open.id) == tab.terminal);
+        let label = terminal.map_or_else(|| tab.title(), |terminal| &terminal.title);
+        let pending = if tab.view == "questions" {
+            questions::pending_count(&self.controller.workspace, pane.session)
+                + questions::native_count(self.controller, pane.session)
+        } else {
+            0
+        };
+        let count = if tab.view == "todos" {
+            crate::todo::open_count(
+                &self.controller.workspace,
+                forkyard_core::TodoOwner::Session(pane.session),
+            )
+        } else {
+            pending
+        };
+        let selected = pane.shown() == *tab;
+        let closable = tab.view == "terminal";
+        let (response, close) = session_tab(ui, tab, label, count, selected, closable, pending > 0);
+        let mut place = response.rect;
+        if closable {
+            place.min.x -= TAB_GAP / 2.0;
+            place.max.x += TAB_CLOSE + TAB_GAP / 2.0;
+        }
+        pane.tab_rects.push(place);
+        let response = tabs::drag_source(ui, response, pane.session, tab, label);
+        // A project command still going in this tab.
+        let response = if let Some(terminal) = terminal
+            && terminal.command.is_some()
+            && self
+                .controller
+                .runtime
+                .shells
+                .get(&terminal.id)
+                .is_some_and(|shell| shell.is_running_command())
+        {
+            ui.painter().circle_filled(
+                egui::pos2(
+                    response.rect.left() + TAB_GAP / 2.0 - 7.0,
+                    response.rect.center().y,
+                ),
+                2.5,
+                theme::live(),
+            );
+            response.on_hover_text(format!("{label} is running"))
+        } else {
+            response
+        };
+        if selected && pane.reveal_terminal {
+            response.scroll_to_me(Some(egui::Align::Max));
+        }
+        if response.clicked() {
+            pane.show(tab);
+        }
+        if close {
+            let closed = match tab.terminal {
+                Some(terminal) => self.controller.close_terminal(pane.session, terminal),
+                None => self.controller.stop_session(pane.session),
+            };
+            match closed {
+                Ok(()) => {
+                    pane.legacy_terminal_closed |= tab.terminal.is_none();
+                    pane.remove(tab);
+                }
+                Err(error) => self.controller.notice = Some(format!("{error:#}")),
+            }
+        }
+    }
+
+    /// What the menu offers for one pane: its view's own actions, and splits.
+    pub fn pane_menu(&mut self, ui: &mut egui::Ui, tile_id: TileId, pane: &mut SessionPane) {
+        if let Some(view) = self.registry.views.get_mut(&pane.view) {
+            view.menu(ui, self.controller, pane);
+        }
+        if self.has_splits && ui.button("Close this split").clicked() {
+            self.actions.push(PaneAction::Close(tile_id));
+            ui.close();
+        }
+        ui.menu_button("Split", |ui| {
+            for (label, side) in [("Split right", Side::Right), ("Split below", Side::Bottom)] {
+                if ui
+                    .add_enabled(pane.tabs.len() > 1, egui::Button::new(label))
+                    .on_hover_text("Moves this tab to a new split. You can also drag the tab.")
+                    .on_disabled_hover_text("There is no other tab here to split it from.")
+                    .clicked()
+                {
+                    self.actions
+                        .push(PaneAction::Move(pane.shown(), Place::Beside(tile_id, side)));
+                    ui.close();
+                }
+            }
+        });
+    }
+}
+
+/// The ⋯ button at the end of a row, and the menu it opens.
+pub(crate) fn more_menu(ui: &mut egui::Ui, label: &str, contents: impl FnOnce(&mut egui::Ui)) {
+    let (more, _) = theme::menu_button(
+        egui::Button::new("")
+            .min_size(egui::vec2(30.0, ui.spacing().interact_size.y.max(28.0)))
+            .frame_when_inactive(false),
+    )
+    .ui(ui, contents);
+    crate::shared::art::Icon::MORE.paint(
+        ui,
+        more.rect.center(),
+        16.15,
+        if more.hovered() {
+            theme::title()
+        } else {
+            theme::subtle()
+        },
+    );
+    more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    more.on_hover_text(label);
+}
+
+/// The session's pane, unless it is split into several.
+pub(crate) fn only_pane(tree: &Tree<SessionPane>) -> Option<TileId> {
+    let mut panes = tree
+        .tiles
+        .iter()
+        .filter(|(_, tile)| matches!(tile, Tile::Pane(_)))
+        .map(|(id, _)| *id);
+    let first = panes.next()?;
+    panes.next().is_none().then_some(first)
 }
 
 impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
@@ -144,35 +329,14 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
         tile_id: TileId,
         pane: &mut SessionPane,
     ) -> UiResponse {
-        let shell = self
-            .controller
-            .workspace
-            .session(pane.session)
-            .is_ok_and(|s| s.kind == SessionKind::Terminal);
         let terminals = self
             .controller
             .workspace
             .session_terminals(pane.session)
             .cloned()
             .collect::<Vec<_>>();
-        if shell
-            && pane.legacy_terminal_closed
-            && pane.view == "terminal"
-            && pane.terminal.is_none()
-        {
-            pane.view = "diff".into();
-        }
-        if pane.view == "terminal" {
-            if pane.terminal.is_none() && !shell {
-                pane.terminal = terminals.first().map(|tab| tab.id);
-            }
-            if pane
-                .terminal
-                .map_or(!shell, |id| !terminals.iter().any(|tab| tab.id == id))
-            {
-                pane.view = if shell { "diff" } else { "agent" }.into();
-                pane.terminal = None;
-            }
+        if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
+            self.actions.push(PaneAction::Use(tile_id));
         }
         ui.push_id(pane.id, |ui| {
             self.registry.git_status.rpc = Some(self.controller.rpc());
@@ -180,7 +344,9 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
                 .git_status
                 .panel(ui, &self.controller.workspace, pane.session, pane.id);
             tab_strip(ui, |ui| {
-                let tabs_width = (ui.available_width() - 150.0).max(100.0);
+                // Room for the view's own button, and the menu of a split.
+                let reserved = if self.has_splits { 150.0 } else { 114.0 };
+                let tabs_width = (ui.available_width() - reserved).max(100.0);
                 ui.allocate_ui_with_layout(
                     egui::vec2(tabs_width, TABS),
                     egui::Layout::left_to_right(egui::Align::Center),
@@ -195,130 +361,9 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
                                 let row = egui::vec2(ui.available_size_before_wrap().x, TABS);
                                 let across = egui::Layout::left_to_right(egui::Align::Center);
                                 ui.allocate_ui_with_layout(row, across, |ui| {
-                                    for (key, title) in [
-                                        ("agent", "Agent"),
-                                        ("questions", "Questions"),
-                                        ("diff", "Changes"),
-                                        ("todos", "Todos"),
-                                    ] {
-                                        if shell && key != "diff" {
-                                            continue;
-                                        }
-                                        let pending = if key == "questions" {
-                                            questions::pending_count(
-                                                &self.controller.workspace,
-                                                pane.session,
-                                            ) + questions::native_count(
-                                                self.controller,
-                                                pane.session,
-                                            )
-                                        } else {
-                                            0
-                                        };
-                                        let count = if key == "todos" {
-                                            crate::todo::open_count(
-                                                &self.controller.workspace,
-                                                forkyard_core::TodoOwner::Session(pane.session),
-                                            )
-                                        } else {
-                                            pending
-                                        };
-                                        let (response, _) = session_tab(
-                                            ui,
-                                            key,
-                                            title,
-                                            count,
-                                            pane.view == key,
-                                            false,
-                                            pending > 0,
-                                        );
-                                        if response.clicked() {
-                                            pane.view = key.into();
-                                        }
-                                    }
-                                    // Existing standalone terminal sessions remain readable, but
-                                    // all newly created shells are tabs owned by the selected session.
-                                    if shell && !pane.legacy_terminal_closed {
-                                        let (response, close) = session_tab(
-                                            ui,
-                                            "legacy_terminal",
-                                            "Terminal",
-                                            0,
-                                            pane.view == "terminal" && pane.terminal.is_none(),
-                                            true,
-                                            false,
-                                        );
-                                        if response.clicked() {
-                                            pane.view = "terminal".into();
-                                            pane.terminal = None;
-                                        }
-                                        if close {
-                                            match self.controller.stop_session(pane.session) {
-                                                Ok(()) => {
-                                                    pane.legacy_terminal_closed = true;
-                                                    if pane.terminal.is_none() {
-                                                        pane.view = "diff".into();
-                                                    }
-                                                }
-                                                Err(error) => {
-                                                    self.controller.notice =
-                                                        Some(format!("{error:#}"))
-                                                }
-                                            }
-                                        }
-                                    }
-                                    for tab in &terminals {
-                                        let selected = pane.view == "terminal"
-                                            && pane.terminal == Some(tab.id);
-                                        let (response, close) = session_tab(
-                                            ui, tab.id, &tab.title, 0, selected, true, false,
-                                        );
-                                        // A project command still going in this tab.
-                                        let response = if tab.command.is_some()
-                                            && self
-                                                .controller
-                                                .runtime
-                                                .shells
-                                                .get(&tab.id)
-                                                .is_some_and(|shell| shell.is_running_command())
-                                        {
-                                            ui.painter().circle_filled(
-                                                egui::pos2(
-                                                    response.rect.left() + TAB_GAP / 2.0 - 7.0,
-                                                    response.rect.center().y,
-                                                ),
-                                                2.5,
-                                                theme::live(),
-                                            );
-                                            response
-                                                .on_hover_text(format!("{} is running", tab.title))
-                                        } else {
-                                            response
-                                        };
-                                        if selected && pane.reveal_terminal {
-                                            response.scroll_to_me(Some(egui::Align::Max));
-                                        }
-                                        if response.clicked() {
-                                            pane.view = "terminal".into();
-                                            pane.terminal = Some(tab.id);
-                                        }
-                                        if close {
-                                            match self
-                                                .controller
-                                                .close_terminal(pane.session, tab.id)
-                                            {
-                                                Ok(()) if selected => {
-                                                    pane.view =
-                                                        if shell { "diff" } else { "agent" }.into();
-                                                    pane.terminal = None;
-                                                }
-                                                Ok(()) => {}
-                                                Err(error) => {
-                                                    self.controller.notice =
-                                                        Some(format!("{error:#}"))
-                                                }
-                                            }
-                                        }
+                                    pane.tab_rects.clear();
+                                    for tab in pane.tabs.clone() {
+                                        self.tab(ui, pane, &tab, &terminals);
                                     }
                                     pane.reveal_terminal = false;
                                 });
@@ -326,86 +371,14 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
                     },
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (more, _) = theme::menu_button(
-                        egui::Button::new("")
-                            .min_size(egui::vec2(30.0, 28.0))
-                            .frame_when_inactive(false),
-                    )
-                    .ui(ui, |ui| {
-                        ui.set_width(220.0);
-                        if let Ok(session) = self.controller.workspace.session(pane.session) {
-                            if let Some(action) = management::menu(ui, session, self.controller) {
-                                self.session_actions.push(action);
-                            }
-                            ui.separator();
-                        }
-                        if let Ok(folders) = self.controller.workspace.working_folders(pane.session)
-                            && !folders.is_empty()
-                        {
-                            ui.menu_button("Folder", |ui| {
-                                ui.set_width(300.0);
-                                for folder in &folders {
-                                    let path = folder.display().to_string();
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&path)
-                                                .small()
-                                                .color(theme::subtle()),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&path);
-                                    if ui.button("Copy folder path").clicked() {
-                                        ui.ctx().copy_text(path);
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                        if let Some(view) = self.registry.views.get_mut(&pane.view) {
-                            view.menu(ui, self.controller, pane);
-                        }
-                        if self.has_splits && ui.button("Close this split").clicked() {
-                            self.actions.push(PaneAction::Close(tile_id));
-                            ui.close();
-                        }
-                        ui.menu_button("Split", |ui| {
-                            if ui.button("Split right").clicked() {
-                                self.actions.push(PaneAction::Split(
-                                    tile_id,
-                                    pane.duplicate(),
-                                    ContainerKind::Horizontal,
-                                ));
-                                ui.close();
-                            }
-                            if ui.button("Split below").clicked() {
-                                self.actions.push(PaneAction::Split(
-                                    tile_id,
-                                    pane.duplicate(),
-                                    ContainerKind::Vertical,
-                                ));
-                                ui.close();
-                            }
+                    // One pane's actions are in the toolbar's session menu. Split
+                    // panes each keep their own, to say which one is meant.
+                    if self.has_splits {
+                        more_menu(ui, "Split actions", |ui| {
+                            ui.set_width(220.0);
+                            self.pane_menu(ui, tile_id, pane);
                         });
-                    });
-                    crate::shared::art::Icon::MORE.paint(
-                        ui,
-                        more.rect.center(),
-                        16.15,
-                        if more.hovered() {
-                            theme::title()
-                        } else {
-                            theme::subtle()
-                        },
-                    );
-                    more.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            ui.is_enabled(),
-                            "Session actions",
-                        )
-                    });
-                    more.on_hover_text("Session actions");
+                    }
                     if let Some(view) = self.registry.views.get_mut(&pane.view) {
                         view.toolbar(ui, self.controller, pane);
                     }
@@ -426,8 +399,20 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
                     egui::Margin::symmetric(inset, 14)
                 })
                 .show(ui, |ui| {
+                    // Its last tab was closed just now.
+                    if pane.tabs.is_empty() {
+                        return;
+                    }
+                    let shown = pane.shown();
                     if let Some(view) = self.registry.views.get_mut(&pane.view) {
                         view.ui(ui, self.controller, pane);
+                        // A view can send the user to another tab, which may
+                        // be in another pane.
+                        let next = pane.shown();
+                        if !pane.tabs.contains(&next) {
+                            pane.show(&shown);
+                            self.actions.push(PaneAction::Show(next));
+                        }
                     } else {
                         ui.label("This view is unavailable. Choose another view above.");
                     }
@@ -448,6 +433,8 @@ impl egui_tiles::Behavior<SessionPane> for PaneBehavior<'_> {
 
 /// The height of a row of tabs, and the room between two of them.
 const TABS: f32 = 48.0;
+/// The room a tab's close button takes.
+const TAB_CLOSE: f32 = 22.0;
 pub(crate) const TAB_GAP: f32 = 28.0;
 /// The room between a tab's name and the count that follows it.
 const COUNT_GAP: f32 = 6.0;
@@ -528,11 +515,11 @@ pub(crate) fn session_tab(
             + counted
                 .as_ref()
                 .map_or(0.0, |count| COUNT_GAP + count.size().x)
-            + if closable { 22.0 } else { 0.0 };
+            + if closable { TAB_CLOSE } else { 0.0 };
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, TABS), egui::Sense::hover());
         let mut select_rect = rect;
         if closable {
-            select_rect.max.x -= 22.0;
+            select_rect.max.x -= TAB_CLOSE;
         }
         let response = ui.interact(
             // The room between two tabs belongs to them, half each.
@@ -858,17 +845,39 @@ impl PaneLayouts {
         }
     }
 
+    /// Show the open session: its panes, and where a dragged tab would go.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: ProjectId,
+        controller: &mut Controller,
+        registry: &mut ViewRegistry,
+    ) {
+        let Some(session) = self.active_session(project) else {
+            return;
+        };
+        let Some(tree) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        tabs::sync(tree, &controller.workspace, session);
+        let mut actions = vec![];
+        let mut behavior = PaneBehavior {
+            has_splits: only_pane(tree).is_none(),
+            controller,
+            registry,
+            actions: &mut actions,
+        };
+        tree.ui(&mut behavior, ui);
+        actions.extend(tabs::drop_target(ui, tree, session));
+        for action in actions {
+            self.apply(project, action);
+        }
+    }
+
     pub fn focus_terminal(&mut self, project: ProjectId, session: SessionId, terminal: uuid::Uuid) {
         self.open(project, session, "agent_terminal");
         let tree = self.sessions.get_mut(&session).expect("Opened session");
-        if let Some(id) = tree
-            .active_tiles()
-            .into_iter()
-            .find(|id| tree.tiles.get_pane(id).is_some())
-            && let Some(Tile::Pane(pane)) = tree.tiles.get_mut(id)
-        {
-            pane.view = "terminal".into();
-            pane.terminal = Some(terminal);
+        if let Some(pane) = tabs::bring_up(tree, &Tab::terminal(terminal)) {
             pane.reveal_terminal = true;
         }
     }
@@ -876,13 +885,7 @@ impl PaneLayouts {
     pub fn focus_agent_terminal(&mut self, project: ProjectId, session: SessionId) {
         self.open(project, session, "agent_terminal");
         let tree = self.sessions.get_mut(&session).expect("Opened session");
-        if let Some(id) = tree
-            .active_tiles()
-            .into_iter()
-            .find(|id| tree.tiles.get_pane(id).is_some())
-            && let Some(Tile::Pane(pane)) = tree.tiles.get_mut(id)
-        {
-            pane.view = "agent".into();
+        if let Some(pane) = tabs::bring_up(tree, &Tab::view("agent")) {
             pane.agent_view = AgentTab::Terminal;
         }
     }
@@ -895,29 +898,12 @@ impl PaneLayouts {
             return;
         };
         match action {
-            PaneAction::Close(id) => {
-                if tree
-                    .tiles
-                    .tiles()
-                    .filter(|tile| matches!(tile, Tile::Pane(_)))
-                    .count()
-                    > 1
-                {
-                    tree.remove_recursively(id);
-                    tree.simplify(&egui_tiles::SimplificationOptions::default());
-                }
+            PaneAction::Move(tab, place) => tabs::move_tab(tree, &tab, place),
+            PaneAction::Show(tab) => {
+                tabs::bring_up(tree, &tab);
             }
-            PaneAction::Split(id, pane, kind) => {
-                let Some(original) = tree.tiles.remove(id) else {
-                    return;
-                };
-                let original = tree.tiles.insert_new(original);
-                let duplicate = tree.tiles.insert_pane(pane);
-                tree.tiles.insert(
-                    id,
-                    Tile::Container(Container::new(kind, vec![original, duplicate])),
-                );
-            }
+            PaneAction::Use(id) => tabs::touch(tree, id),
+            PaneAction::Close(id) => tabs::close_split(tree, id),
         }
     }
 
@@ -946,6 +932,20 @@ mod tests {
             .into_iter()
             .filter_map(|id| tree.tiles.get_pane(&id).map(|pane| pane.view.as_str()))
             .collect()
+    }
+
+    /// Splits a session's Changes tab off to the right of its Agent tab.
+    fn split_off(layouts: &mut PaneLayouts, project: ProjectId, session: SessionId) {
+        let tree = layouts.sessions.get_mut(&session).unwrap();
+        let id = only_pane(tree).unwrap();
+        let Some(Tile::Pane(pane)) = tree.tiles.get_mut(id) else {
+            unreachable!()
+        };
+        pane.tabs = ["agent", "diff"].map(Tab::view).into();
+        layouts.apply(
+            project,
+            PaneAction::Move(Tab::view("diff"), Place::Beside(id, Side::Right)),
+        );
     }
 
     fn pane_id(tree: &Tree<SessionPane>, view: &str) -> TileId {
@@ -1176,7 +1176,7 @@ mod tests {
         let first_tree = &layouts.sessions[&first];
         assert!(matches!(
             first_tree.tiles.get(first_tree.root.unwrap()),
-            Some(Tile::Container(Container::Linear(_)))
+            Some(Tile::Container(egui_tiles::Container::Linear(_)))
         ));
         let panes = first_tree
             .tiles
@@ -1251,22 +1251,7 @@ mod tests {
                 },
                 |ui| {
                     egui::CentralPanel::default().show(ui, |ui| {
-                        let mut actions = vec![];
-                        let mut behavior = PaneBehavior {
-                            controller,
-                            registry: &mut registry,
-                            actions: &mut actions,
-                            session_actions: &mut vec![],
-                            has_splits: false,
-                        };
-                        layouts
-                            .sessions
-                            .get_mut(&session)
-                            .unwrap()
-                            .ui(&mut behavior, ui);
-                        for action in actions {
-                            layouts.apply(project, action);
-                        }
+                        layouts.show(ui, project, controller, &mut registry);
                     });
                 },
             );
@@ -1445,6 +1430,59 @@ mod tests {
         let output = draw(&mut layouts, &mut controller, vec![]);
         assert!(label(&output, "Write the tests").is_some());
         assert!(label(&output, "Uses egui").is_some());
+        // Dragging Changes to the right edge takes it out of this row and
+        // gives it a pane of its own there.
+        let held = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut drag = |layouts: &mut PaneLayouts, controller: &mut Controller, name: &str, to| {
+            let output = draw(layouts, controller, vec![]);
+            let from = label(&output, name).unwrap();
+            let start = vec![egui::Event::PointerMoved(from), held(from, true)];
+            draw(layouts, controller, start);
+            let near = from + egui::vec2(12.0, 0.0);
+            draw(layouts, controller, vec![egui::Event::PointerMoved(near)]);
+            draw(layouts, controller, vec![egui::Event::PointerMoved(to)]);
+            draw(layouts, controller, vec![held(to, false)]);
+            draw(layouts, controller, vec![])
+        };
+        let output = drag(
+            &mut layouts,
+            &mut controller,
+            "Changes",
+            egui::pos2(860.0, 400.0),
+        );
+        assert_eq!(
+            visible_views(&layouts.sessions[&session]),
+            vec!["todos", "diff"]
+        );
+        let count = |output: &egui::FullOutput, name: &str| {
+            output
+                .shapes
+                .iter()
+                .filter(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == name)
+                })
+                .count()
+        };
+        for name in ["Agent", "Questions", "Changes", "Todos"] {
+            assert_eq!(count(&output, name), 1, "{name} is on one side only");
+        }
+        assert!(label(&output, "Changes").unwrap().x > 450.0);
+        // Dropping it back in the other row, before Questions, closes the split.
+        let before = label(&output, "Questions").unwrap() - egui::vec2(20.0, 0.0);
+        let output = drag(&mut layouts, &mut controller, "Changes", before);
+        assert_eq!(visible_views(&layouts.sessions[&session]), vec!["diff"]);
+        let row =
+            ["Agent", "Changes", "Questions", "Todos"].map(|name| label(&output, name).unwrap().x);
+        assert!(row.is_sorted(), "{row:?}");
+        // A press that does not move is still a click.
+        let agent = label(&output, "Agent").unwrap();
+        draw(&mut layouts, &mut controller, click(agent));
+        assert_eq!(visible_views(&layouts.sessions[&session]), vec!["agent"]);
         controller.workspace.session_mut(session).unwrap().kind = SessionKind::Terminal;
         layouts.close_session(session);
         layouts.open(project, session, "terminal");
@@ -1532,19 +1570,7 @@ mod tests {
         let retained = uuid::Uuid::new_v4();
         let mut layouts = PaneLayouts::default();
         layouts.open(project, removed, "chat");
-        let id = layouts.sessions[&removed]
-            .tiles
-            .iter()
-            .find_map(|(id, tile)| matches!(tile, Tile::Pane(_)).then_some(*id))
-            .unwrap();
-        layouts.apply(
-            project,
-            PaneAction::Split(
-                id,
-                SessionPane::new(removed, "terminal"),
-                ContainerKind::Horizontal,
-            ),
-        );
+        split_off(&mut layouts, project, removed);
         layouts.open(project, retained, "terminal");
         layouts.close_session(removed);
         let tree = &layouts.sessions[&retained];
@@ -1600,20 +1626,7 @@ mod tests {
         let session = uuid::Uuid::new_v4();
         let mut layouts = PaneLayouts::default();
         layouts.open(project, session, "chat");
-        let tree = &layouts.sessions[&session];
-        let id = tree
-            .tiles
-            .iter()
-            .find_map(|(id, tile)| matches!(tile, Tile::Pane(_)).then_some(*id))
-            .unwrap();
-        layouts.apply(
-            project,
-            PaneAction::Split(
-                id,
-                SessionPane::new(session, "terminal"),
-                ContainerKind::Horizontal,
-            ),
-        );
+        split_off(&mut layouts, project, session);
         let encoded = serde_json::to_vec(&layouts).unwrap();
         let restored: PaneLayouts = serde_json::from_slice(&encoded).unwrap();
         let panes = restored.sessions[&session]
@@ -1630,7 +1643,12 @@ mod tests {
         assert_eq!(panes.len(), 2);
         assert!(panes.iter().all(|pane| pane.session == session));
         assert!(panes.iter().any(|pane| pane.view == "agent"));
-        assert!(panes.iter().any(|pane| pane.view == "terminal"));
+        assert!(panes.iter().any(|pane| pane.view == "diff"));
+        assert_eq!(
+            panes.iter().map(|pane| pane.tabs.len()).sum::<usize>(),
+            2,
+            "Each tab is saved in one pane"
+        );
     }
 
     #[test]
@@ -1684,10 +1702,5 @@ mod tests {
         restored.migrate(SessionKind::Agent);
         assert_eq!(restored.view, "terminal");
         assert_eq!(restored.agent_view, AgentTab::Terminal);
-        restored.view = "agent".into();
-        let split = restored.duplicate();
-        assert_ne!(split.id, restored.id);
-        assert_eq!(split.session, restored.session);
-        assert_eq!(split.agent_view, AgentTab::Terminal);
     }
 }

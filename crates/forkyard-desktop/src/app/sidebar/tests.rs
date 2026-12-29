@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     app::{
+        extensions::Builtin,
         navigation::Action,
         panes::{PaneLayouts, ProjectFilter, WorkspaceView},
     },
@@ -202,6 +203,47 @@ fn a_todo_held_over_its_folded_project_finds_the_projects_sessions() {
             );
         }
     }
+}
+
+#[test]
+fn favorite_views_open_from_below_dashboard_in_menu_order() {
+    let workspace = preview::sample_workspace();
+    let layouts = PaneLayouts::default();
+    let model = Model::new(&workspace, &layouts, None, None, preview::activity);
+    let ctx = context();
+    let frame = |settings: &ViewSettings, events| {
+        draw(
+            &ctx,
+            &model,
+            settings,
+            ProjectTree::Refined,
+            vec2(220., 640.),
+            events,
+        )
+    };
+    let mut settings = ViewSettings::default();
+    let empty = frame(&settings, vec![]);
+    for view in Builtin::ALL.into_iter().rev() {
+        assert!(empty.find(view.title()).is_none());
+        settings.set_favorite(view, true);
+    }
+    frame(&settings, vec![]);
+    let sidebar = frame(&settings, vec![]);
+    let mut previous = sidebar.find("Dashboard").unwrap();
+    for view in Builtin::ALL {
+        let row = sidebar.find(view.title()).unwrap();
+        assert!(row.top() > previous.bottom());
+        let clicked = frame(&settings, click(row.center(), egui::PointerButton::Primary));
+        assert!(
+            matches!(clicked.event, Some(Event::Navigate(Action::Extension(id))) if id == view)
+        );
+        previous = row;
+    }
+    assert!(sidebar.find("Git").unwrap().top() > previous.bottom());
+    settings.set_favorite(Builtin::Performance, false);
+    let removed = frame(&settings, vec![]);
+    assert!(removed.find(Builtin::Performance.title()).is_none());
+    assert!(removed.find(Builtin::TokenUsage.title()).is_some());
 }
 
 #[test]
@@ -689,6 +731,12 @@ fn the_station_of_the_open_session_is_drawn_only_where_there_is_room() {
     assert!(floor(open, 820.0) > 3);
     assert_eq!(floor(None, 820.0), 0);
     assert_eq!(floor(open, 480.0), 0);
+    let mut favorites = ViewSettings::default();
+    for view in Builtin::ALL {
+        favorites.set_favorite(view, true);
+    }
+    assert_eq!(drawn(&favorites, open, 640.0), 0);
+    assert!(drawn(&favorites, open, 820.0) > 3);
     // Turned off in Settings, it leaves its room to the project tree.
     let mut off = ViewSettings::default();
     off.sidebar_factory = false;

@@ -2,7 +2,7 @@
 //! these lists and claim todos; everything here is the user's own editing.
 mod assign;
 pub mod images;
-mod reorder;
+pub(crate) mod reorder;
 mod sections;
 
 use crate::{

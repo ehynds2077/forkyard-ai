@@ -437,6 +437,21 @@ impl ForkyardApp {
         }
     }
 
+    fn update_view_settings(&mut self, update: impl FnOnce(&mut ViewSettings)) -> bool {
+        let mut next = self.view_settings.clone();
+        update(&mut next);
+        match next.save(&self.controller.data_root) {
+            Ok(()) => {
+                self.view_settings = next;
+                true
+            }
+            Err(error) => {
+                self.controller.notice = Some(format!("{error:#}"));
+                false
+            }
+        }
+    }
+
     /// Open a folder in an app, which the toolbar's Open button then opens in
     /// until another is chosen.
     fn open_folder(&mut self, editor: open_in::Editor, folder: &std::path::Path) {
@@ -445,12 +460,7 @@ impl ForkyardApp {
             return;
         }
         if self.view_settings.open_with() != editor {
-            let mut next = self.view_settings.clone();
-            next.set_open_with(editor);
-            match next.save(&self.controller.data_root) {
-                Ok(()) => self.view_settings = next,
-                Err(error) => self.controller.notice = Some(format!("{error:#}")),
-            }
+            self.update_view_settings(|view| view.set_open_with(editor));
         }
     }
 
@@ -998,13 +1008,10 @@ impl ForkyardApp {
             if let Some(project) = project {
                 label.on_hover_text(format!("{title}\n{}", project.repository.display()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if project.is_user_project() {
-                        let (more, _) = theme::menu_button(
-                            egui::Button::new("")
-                                .min_size(egui::vec2(30.0, 30.0))
-                                .frame_when_inactive(false),
-                        )
-                        .ui(ui, |ui| {
+                    if let Some(session) = self.layouts.active_session(project.id) {
+                        self.session_menu(ui, project.id, session);
+                    } else if project.is_user_project() {
+                        panes::more_menu(ui, "Project actions", |ui| {
                             ui.set_max_width(340.0);
                             ui.label(project.repository.display().to_string());
                             if ui.button("Copy folder path").clicked() {
@@ -1021,24 +1028,6 @@ impl ForkyardApp {
                                 self.sidebar_action(event, ui.ctx());
                             }
                         });
-                        crate::shared::art::Icon::MORE.paint(
-                            ui,
-                            more.rect.center(),
-                            16.15,
-                            if more.hovered() {
-                                theme::title()
-                            } else {
-                                theme::subtle()
-                            },
-                        );
-                        more.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::Role::Button,
-                                ui.is_enabled(),
-                                "Project actions",
-                            )
-                        });
-                        more.on_hover_text("Project actions");
                     }
                     let session = self
                         .layouts
@@ -1123,6 +1112,35 @@ impl ForkyardApp {
                 });
             }
         });
+    }
+
+    /// The open session's menu. While it has one pane, that pane's actions are
+    /// here too.
+    fn session_menu(&mut self, ui: &mut egui::Ui, project: ProjectId, session: SessionId) {
+        let mut actions = vec![];
+        let mut session_action = None;
+        panes::more_menu(ui, "Session actions", |ui| {
+            ui.set_width(220.0);
+            session_action = panes::session_menu(ui, session, &self.controller);
+            if let Some(tree) = self.layouts.sessions.get_mut(&session)
+                && let Some(id) = panes::only_pane(tree)
+                && let Some(egui_tiles::Tile::Pane(pane)) = tree.tiles.get_mut(id)
+            {
+                PaneBehavior {
+                    has_splits: false,
+                    controller: &mut self.controller,
+                    registry: &mut self.registry,
+                    actions: &mut actions,
+                }
+                .pane_menu(ui, id, pane);
+            }
+        });
+        for action in actions {
+            self.layouts.apply(project, action);
+        }
+        if let Some(action) = session_action {
+            self.session_action(action);
+        }
     }
 
     /// Shown when there is no project to show, and for the manager's and the
@@ -1711,7 +1729,6 @@ impl eframe::App for ForkyardApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        let mut session_actions = vec![];
         let connected = self.controller.connected();
         self.update_banner(ui);
         self.session_host_banner(ui);
@@ -1841,6 +1858,7 @@ impl eframe::App for ForkyardApp {
                     return;
                 }
                 if let WorkspaceView::Extension(id) = self.layouts.view {
+                    navigation.favorite = Some(self.view_settings.is_favorite(id));
                     if let Some(action) = self.extensions.show(
                         ui,
                         id,
@@ -1849,6 +1867,12 @@ impl eframe::App for ForkyardApp {
                         &mut navigation,
                     ) {
                         self.handle_action(action, ui.ctx());
+                    }
+                    if let Some(favorite) = navigation.favorite
+                        && favorite != self.view_settings.is_favorite(id)
+                    {
+                        self.update_view_settings(|view| view.set_favorite(id, favorite));
+                        ui.ctx().request_repaint();
                     }
                     return;
                 }
@@ -1859,23 +1883,9 @@ impl eframe::App for ForkyardApp {
                     return;
                 }
                 if let Some(project) = self.selected_project {
-                    let mut actions = vec![];
-                    let session = self.layouts.active_session(project);
-                    if let Some(tree) = session.and_then(|id| self.layouts.sessions.get_mut(&id)) {
-                        let has_splits = tree
-                            .tiles
-                            .tiles()
-                            .filter(|tile| matches!(tile, egui_tiles::Tile::Pane(_)))
-                            .count()
-                            > 1;
-                        let mut behavior = PaneBehavior {
-                            has_splits,
-                            controller: &mut self.controller,
-                            registry: &mut self.registry,
-                            actions: &mut actions,
-                            session_actions: &mut session_actions,
-                        };
-                        tree.ui(&mut behavior, ui);
+                    if self.layouts.active_session(project).is_some() {
+                        self.layouts
+                            .show(ui, project, &mut self.controller, &mut self.registry);
                     } else if self
                         .controller
                         .workspace
@@ -1897,9 +1907,6 @@ impl eframe::App for ForkyardApp {
                     } else {
                         self.welcome(ui);
                     }
-                    for action in actions {
-                        self.layouts.apply(project, action);
-                    }
                 } else {
                     self.welcome(ui);
                 }
@@ -1907,9 +1914,6 @@ impl eframe::App for ForkyardApp {
         if let Some(direction) = navigation.clicked {
             self.navigate(direction);
             ui.ctx().request_repaint();
-        }
-        for action in session_actions {
-            self.session_action(action);
         }
         self.dialogs(ui.ctx());
         if let Some(dialog) = &mut self.import {

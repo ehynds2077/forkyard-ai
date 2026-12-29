@@ -59,6 +59,37 @@ impl Editor {
                 .and_then(|id| input.sessions.iter().find(|s| s.id == id));
             let (name, c) = run_status(r, n, worker);
             theme::badge(ui, name, c);
+            if n.kind == Kind::Branch
+                && let Some(source) = r.graph.condition_source(n.id)
+            {
+                note(
+                    ui,
+                    format!(
+                        "{} · {}",
+                        source.display_title(),
+                        n.options.condition.summary(source)
+                    ),
+                );
+                if s.phase == Phase::Passed {
+                    let names = r
+                        .graph
+                        .edges
+                        .iter()
+                        .filter(|e| e.from == id && e.no == s.failure_path)
+                        .filter_map(|e| r.graph.node(e.to))
+                        .map(|node| node.display_title().into_owned())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ui.colored_label(
+                        if s.failure_path {
+                            theme::red()
+                        } else {
+                            theme::live()
+                        },
+                        format!("{} → {names}", if s.failure_path { "No" } else { "Yes" }),
+                    );
+                }
+            }
             if n.kind == Kind::Agent {
                 note(
                     ui,
@@ -190,7 +221,8 @@ impl Editor {
                     ui.monospace(path);
                 }
             }
-            if !s.current.result.is_empty() {
+            if !s.current.result.is_empty() && (n.kind != Kind::Branch || s.phase != Phase::Passed)
+            {
                 if n.kind == Kind::Agent {
                     label(ui, "Handoff");
                 }

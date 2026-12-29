@@ -93,6 +93,16 @@ impl Icon {
     }
 }
 
+pub fn star(ui: &Ui, center: Pos2, size: f32, color: Color32, filled: bool) {
+    ui.painter().text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        if filled { "★" } else { "☆" },
+        egui::FontId::proportional(size),
+        color,
+    );
+}
+
 /// The Forkyard mark: a forklift carrying a crate. Its yellow is deeper by day.
 pub fn mark(ui: &Ui, rect: Rect) {
     if !ui.is_rect_visible(rect) {

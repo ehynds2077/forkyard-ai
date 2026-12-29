@@ -3,7 +3,7 @@
 //! Kept apart from the backend's `settings.json`: the backend rewrites that file
 //! from its own copy, and these preferences only matter to the app.
 
-use crate::shared::theme::Shift;
+use crate::{app::extensions::Builtin, shared::theme::Shift};
 use anyhow::{Context, Result};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,9 @@ pub struct ViewSettings {
     /// build that does.
     #[serde(default)]
     hidden_sidebar_items: BTreeSet<String>,
+    /// Keep IDs for views that aren't available in this build.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    favorite_views: BTreeSet<String>,
     /// The factory floor at the foot of the sidebar, and its animation.
     #[serde(default = "shown")]
     pub sidebar_factory: bool,
@@ -146,6 +149,7 @@ impl Default for ViewSettings {
             shift: Shift::default(),
             project_tree: ProjectTree::default(),
             hidden_sidebar_items: BTreeSet::new(),
+            favorite_views: BTreeSet::new(),
             sidebar_factory: true,
             dashboard_badge_size: DEFAULT_BADGE_SIZE,
             open_with: String::new(),
@@ -170,6 +174,25 @@ pub fn clamp_changes_scale(scale: f32) -> f32 {
 }
 
 impl ViewSettings {
+    /// Use the same order as the workspace menu.
+    pub fn favorites(&self) -> impl Iterator<Item = Builtin> {
+        Builtin::ALL
+            .into_iter()
+            .filter(|&view| self.is_favorite(view))
+    }
+
+    pub fn is_favorite(&self, view: Builtin) -> bool {
+        self.favorite_views.contains(view.id())
+    }
+
+    pub fn set_favorite(&mut self, view: Builtin, favorite: bool) {
+        if favorite {
+            self.favorite_views.insert(view.id().into());
+        } else {
+            self.favorite_views.remove(view.id());
+        }
+    }
+
     pub fn is_hidden(&self, item: SidebarItem) -> bool {
         self.hidden_sidebar_items.contains(item.id())
     }
@@ -446,6 +469,28 @@ mod tests {
         settings.save(dir.path()).unwrap();
         let saved = std::fs::read_to_string(ViewSettings::path(dir.path())).unwrap();
         assert!(saved.contains("later") && saved.contains("git") && !saved.contains("manager"));
+    }
+
+    #[test]
+    fn favorites_survive_restarts_and_skip_unavailable_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ViewSettings::path(dir.path());
+        std::fs::write(&path, r#"{"hidden_sidebar_items":["git"]}"#).unwrap();
+        assert!(ViewSettings::load(dir.path()).favorites().next().is_none());
+        std::fs::write(
+            &path,
+            r#"{"hidden_sidebar_items":["git"],"favorite_views":["later","token_usage"]}"#,
+        )
+        .unwrap();
+        let mut settings = ViewSettings::load(dir.path());
+        assert!(settings.favorites().eq([Builtin::TokenUsage]));
+        settings.set_favorite(Builtin::Performance, true);
+        settings.set_favorite(Builtin::TokenUsage, false);
+        settings.save(dir.path()).unwrap();
+        let loaded = ViewSettings::load(dir.path());
+        assert!(loaded.is_hidden(SidebarItem::Git));
+        assert!(loaded.favorites().eq([Builtin::Performance]));
+        assert!(loaded.favorite_views.contains("later"));
     }
 
     #[test]

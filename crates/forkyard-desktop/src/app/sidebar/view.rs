@@ -3,6 +3,7 @@ mod runs;
 use super::model::{Model, ProjectRows};
 use crate::{
     app::{
+        extensions::Builtin,
         navigation::Action,
         panes::{ProjectFilter, WorkspaceView},
     },
@@ -44,6 +45,7 @@ pub enum Event {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
     Dashboard,
+    Favorite(Builtin),
     Tab(SidebarItem),
 }
 
@@ -53,6 +55,7 @@ const PAD: f32 = 14.0;
 const ICON: f32 = 18.0;
 /// Below this height the project tree gets the room the factory would take.
 const SCENE_FROM: f32 = 560.0;
+const NAV_HEIGHT: f32 = 36.0;
 
 struct View<'a> {
     model: &'a Model<'a>,
@@ -144,6 +147,7 @@ impl View<'_> {
     fn selected(&self, nav: Nav) -> bool {
         match nav {
             Nav::Dashboard => self.model.layouts.view == WorkspaceView::Dashboard,
+            Nav::Favorite(view) => self.model.layouts.view == WorkspaceView::Extension(view),
             Nav::Tab(SidebarItem::Git) => self.model.layouts.view == WorkspaceView::Git,
             Nav::Tab(SidebarItem::Manager) => self.model.manager_selected(),
         }
@@ -155,7 +159,8 @@ impl View<'_> {
         let mut content = panel;
         // The factory shows the agent of the open session at its station,
         // unless it has been turned off in Settings.
-        let room = self.settings.sidebar_factory && panel.height() >= SCENE_FROM;
+        let favorites_height = self.settings.favorites().count() as f32 * (NAV_HEIGHT + 1.0);
+        let room = self.settings.sidebar_factory && panel.height() >= SCENE_FROM + favorites_height;
         let actor = self.model.active.map(Agent::of);
         if let Some(agent) = actor.filter(|_| room) {
             let (rest, station) =
@@ -263,7 +268,7 @@ impl View<'_> {
                 ui.close();
                 self.send(Event::Search);
             }
-            for extension in crate::app::extensions::Builtin::ALL {
+            for extension in Builtin::ALL {
                 if ui.button(extension.title()).clicked() {
                     ui.close();
                     self.navigate(Action::Extension(extension));
@@ -303,16 +308,18 @@ impl View<'_> {
     }
 
     fn navigation(&mut self, ui: &mut Ui) {
+        let favorites = self.settings.favorites().map(Nav::Favorite);
         let tabs = SidebarItem::ALL
             .into_iter()
             .filter(|item| !self.settings.is_hidden(*item))
             .map(Nav::Tab);
-        for nav in std::iter::once(Nav::Dashboard).chain(tabs) {
+        for nav in std::iter::once(Nav::Dashboard).chain(favorites).chain(tabs) {
             let (label, tooltip) = match nav {
                 Nav::Dashboard => (
                     "Dashboard",
                     dashboard_tooltip(self.model.working, &self.model.waiting_titles),
                 ),
+                Nav::Favorite(view) => (view.title(), view.description().to_owned()),
                 Nav::Tab(item) => (
                     item.label(),
                     format!("{} — {}", item.label(), item.description()),
@@ -330,6 +337,7 @@ impl View<'_> {
             if response.clicked() {
                 self.navigate(match nav {
                     Nav::Dashboard => Action::Dashboard,
+                    Nav::Favorite(view) => Action::Extension(view),
                     Nav::Tab(SidebarItem::Git) => Action::Git,
                     Nav::Tab(SidebarItem::Manager) => Action::Manager,
                 });
@@ -342,7 +350,11 @@ impl View<'_> {
 
     fn nav_row(&self, ui: &mut Ui, nav: Nav, label: &str, selected: bool) -> Response {
         let dashboard = nav == Nav::Dashboard;
-        let (rect, response) = row(ui, if dashboard { 42.0 } else { 36.0 }, Sense::click());
+        let (rect, response) = row(
+            ui,
+            if dashboard { 42.0 } else { NAV_HEIGHT },
+            Sense::click(),
+        );
         let hot = hot(&response);
         if selected {
             ui.painter().rect_filled(rect, 7, theme::select());
@@ -356,16 +368,15 @@ impl View<'_> {
         } else {
             (theme::body(), theme::subtle())
         };
-        let (icon, size, left, gap) = match nav {
-            Nav::Dashboard => (Icon::DASHBOARD, 17.0, 12.0, 11.0),
-            Nav::Tab(SidebarItem::Git) => (Icon::BRANCH, 15.2, 11.0, 10.0),
-            Nav::Tab(SidebarItem::Manager) => (Icon::MANAGER, 16.15, 11.0, 10.0),
-        };
-        let slot = if dashboard { 17.0 } else { 19.0 };
-        let center = pos2(rect.left() + left + slot * 0.5, rect.center().y);
-        icon.paint(ui, center, size, icon_ink);
+        let center = rect.left_center() + vec2(20.5, 0.);
+        match nav {
+            Nav::Dashboard => Icon::DASHBOARD.paint(ui, center, 17.0, icon_ink),
+            Nav::Favorite(_) => art::star(ui, center, 18.0, icon_ink, true),
+            Nav::Tab(SidebarItem::Git) => Icon::BRANCH.paint(ui, center, 15.2, icon_ink),
+            Nav::Tab(SidebarItem::Manager) => Icon::MANAGER.paint(ui, center, 16.15, icon_ink),
+        }
         let mut title = rect;
-        title.min.x += left + slot + gap;
+        title.min.x += 40.0;
         title.max.x -= 12.0;
         let weight = if selected {
             Weight::Semibold
