@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.4.1
+
+- Add the same Git repository as separate projects by choosing a different
+  **Base branch** for each in **Add a project → Existing folder**. Each
+  project's worktrees start from its branch, and its merge queue initially
+  targets that branch. Your checkout stays on the branch you're using.
+- The Git view now compares each project's sessions with its own base branch.
+  Settings → Worktrees shows which project owns each checkout.
+
 ## 0.4.0
 
 - Drag a session's tab to an edge to split the view there, or into another

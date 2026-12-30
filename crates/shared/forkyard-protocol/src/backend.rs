@@ -41,6 +41,8 @@ pub const PROJECT_RENAME_CAPABILITY: &str = "project_rename_v1";
 pub const PROJECT_ICON_CAPABILITY: &str = "project_icon_v1";
 /// Make a new folder and add it as a project.
 pub const PROJECT_CREATION_CAPABILITY: &str = "project_creation_v1";
+/// Honor the branch selected when registering an existing repository.
+pub const PROJECT_BASE_CAPABILITY: &str = "project_base_v1";
 pub const WORKTREE_LIST_CAPABILITY: &str = "worktree_list_v1";
 /// Check only the worktrees a viewer names, queue removals, and report the
 /// ones still being removed.
@@ -178,6 +180,8 @@ pub enum Command {
     AddProject {
         path: PathBuf,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_branch: Option<String>,
     },
     /// Make the folder `path`, which must not exist yet, with a Git repository
     /// in it, and add it as a project.

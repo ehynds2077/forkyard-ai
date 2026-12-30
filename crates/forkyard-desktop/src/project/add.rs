@@ -5,11 +5,16 @@ use crate::{
         folder_picker::{Target, absolute_path, folder_path},
         form_error, panes,
     },
+    project::branch_picker::BranchPicker,
     shared::theme,
 };
 use eframe::egui::{self, RichText};
 use forkyard_core::{Project, Workspace};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -23,10 +28,11 @@ enum Tab {
 pub enum AddAction {
     /// Open the system's folder dialog, starting at a folder.
     Choose(Target, Option<PathBuf>),
-    /// Add the folder typed as `path`. Without a name, it gets the folder's.
+    /// Add the folder typed as `path`, with a suggested name if left blank.
     Add {
         path: String,
         name: String,
+        base_branch: Option<String>,
     },
     /// Make the folder `path` and add it.
     Create {
@@ -44,9 +50,24 @@ pub struct ProjectAddDialog {
     tab: Tab,
     name: String,
     path: String,
+    inspected_path: String,
+    folder: FolderState,
     /// The folder a new project's folder is made in.
     location: String,
     focus: bool,
+}
+
+#[derive(Default)]
+enum FolderState {
+    #[default]
+    Plain,
+    Waiting(Instant),
+    Checking(mpsc::Receiver<Option<forkyard_git::Repository>>),
+    Git {
+        root: PathBuf,
+        base: String,
+        picker: BranchPicker,
+    },
 }
 
 impl ProjectAddDialog {
@@ -60,7 +81,10 @@ impl ProjectAddDialog {
     /// Takes the folder chosen in the system's dialog.
     pub fn chosen(&mut self, target: Target, path: PathBuf) {
         match target {
-            Target::Project => self.path = path.display().to_string(),
+            Target::Project => {
+                self.path = path.display().to_string();
+                self.inspected_path.clear();
+            }
             Target::Location => self.location = from_home(&path),
             Target::Folder(_) => return,
         }
@@ -68,7 +92,12 @@ impl ProjectAddDialog {
     }
 
     /// `choosing` is whether the system's folder dialog is open.
-    pub fn show(&mut self, ctx: &egui::Context, choosing: bool) -> Option<AddAction> {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        choosing: bool,
+        workspace: &Workspace,
+    ) -> Option<AddAction> {
         let mut action = None;
         let response = theme::modal(ctx, "add_project_dialog").show(ctx, |ui| {
             ui.set_width(460.0_f32.min(ctx.content_rect().width() - 64.0));
@@ -80,7 +109,7 @@ impl ProjectAddDialog {
             self.tabs(ui);
             ui.add_space(14.0);
             action = match self.tab {
-                Tab::Existing => self.existing(ui, choosing),
+                Tab::Existing => self.existing(ui, choosing, workspace),
                 Tab::New => self.new_project(ui, choosing),
             };
         });
@@ -115,14 +144,72 @@ impl ProjectAddDialog {
         );
     }
 
-    fn existing(&mut self, ui: &mut egui::Ui, choosing: bool) -> Option<AddAction> {
+    /// Wait for a pause in typing before running Git. Replacing the receiver
+    /// also discards any late result and branch choice for the previous path.
+    fn inspect_folder(&mut self, ctx: &egui::Context) {
+        if self.inspected_path != self.path {
+            self.inspected_path.clone_from(&self.path);
+            self.folder = if self.path.trim().is_empty() {
+                FolderState::Plain
+            } else {
+                FolderState::Waiting(Instant::now() + Duration::from_millis(200))
+            };
+        }
+        match &self.folder {
+            FolderState::Waiting(until) => {
+                let delay = until.saturating_duration_since(Instant::now());
+                if !delay.is_zero() {
+                    ctx.request_repaint_after(delay);
+                    return;
+                }
+                let Ok(path) = absolute_path(&self.path) else {
+                    self.folder = FolderState::Plain;
+                    return;
+                };
+                let (sender, receiver) = mpsc::channel();
+                self.folder = FolderState::Checking(receiver);
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = sender.send(forkyard_git::Repository::discover(&path).ok());
+                    ctx.request_repaint();
+                });
+            }
+            FolderState::Checking(receiver) => {
+                self.folder = match receiver.try_recv() {
+                    Ok(Some(repo)) => FolderState::Git {
+                        root: repo.root,
+                        base: repo.target_branch,
+                        picker: BranchPicker::default(),
+                    },
+                    Err(mpsc::TryRecvError::Empty) => return,
+                    _ => FolderState::Plain,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    fn existing(
+        &mut self,
+        ui: &mut egui::Ui,
+        choosing: bool,
+        workspace: &Workspace,
+    ) -> Option<AddAction> {
         let mut action = None;
         ui.label("Project name");
+        let hint = match &self.folder {
+            FolderState::Git { root, base, .. } => workspace.suggested_project_name(root, base),
+            _ => None,
+        }
+        .unwrap_or_else(|| "the folder name".into());
         let name = ui.add(
             egui::TextEdit::singleline(&mut self.name)
-                .hint_text("Optional — defaults to the folder name")
+                .hint_text(format!("Optional — defaults to {hint}"))
                 .desired_width(f32::INFINITY),
         );
+        if name.changed() {
+            self.error = None;
+        }
         if std::mem::take(&mut self.focus) {
             name.request_focus();
         }
@@ -135,15 +222,55 @@ impl ProjectAddDialog {
                 folder_path(&self.path).ok(),
             ));
         }
-        ui.label(
-            RichText::new("You can add more folders to this project later.")
-                .small()
-                .color(theme::subtle()),
-        );
-        if self.buttons(ui, "Add project", !self.path.trim().is_empty()) {
+        self.inspect_folder(ui.ctx());
+        let mut ready = !self.path.trim().is_empty() && !choosing;
+        let mut base_branch = None;
+        match &mut self.folder {
+            FolderState::Git { root, base, picker } => {
+                ui.add_space(6.0);
+                ui.label("Base branch");
+                picker.set_repository(root, ui.ctx());
+                let previous = base.clone();
+                picker.show(ui, base, &[]);
+                if *base != previous {
+                    self.error = None;
+                }
+                if let Err(error) = workspace.check_project_base(root, base, None) {
+                    ready = false;
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(error.to_string())
+                                .small()
+                                .color(theme::wait()),
+                        )
+                        .wrap(),
+                    );
+                } else {
+                    ui.label(RichText::new("New worktrees start here. The merge queue initially targets this branch.").small().color(theme::subtle()));
+                }
+                base_branch = Some(base.clone());
+            }
+            FolderState::Checking(_) | FolderState::Waiting(_) => {
+                ready = false;
+                ui.label(
+                    RichText::new("Checking folder…")
+                        .small()
+                        .color(theme::subtle()),
+                );
+            }
+            FolderState::Plain => {
+                ui.label(
+                    RichText::new("You can add more folders to this project later.")
+                        .small()
+                        .color(theme::subtle()),
+                );
+            }
+        }
+        if self.buttons(ui, "Add project", ready) {
             action = Some(AddAction::Add {
                 path: self.path.clone(),
                 name: self.name.clone(),
+                base_branch,
             });
         }
         action
@@ -327,7 +454,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut dialog = ProjectAddDialog::default();
-        dialog.open(&Workspace::default());
+        let workspace = Workspace::default();
+        dialog.open(&workspace);
         dialog.tab = Tab::New;
         dialog.chosen(Target::Location, "/code".into());
         let mut draw = |events| {
@@ -341,7 +469,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| action = dialog.show(ui.ctx(), false),
+                |ui| action = dialog.show(ui.ctx(), false, &workspace),
             );
             frame.textures_delta.clear();
             action

@@ -357,10 +357,16 @@ impl Client {
         }
         Ok(value)
     }
-    pub fn add_project(&mut self, path: &Path, name: &str) -> Result<ProjectId> {
+    pub fn add_project(
+        &mut self,
+        path: &Path,
+        name: &str,
+        base_branch: Option<String>,
+    ) -> Result<ProjectId> {
         self.command(Command::AddProject {
             path: path.into(),
             name: name.into(),
+            base_branch,
         })
     }
     /// Make the folder `path` with a new Git repository, and add it as a project.

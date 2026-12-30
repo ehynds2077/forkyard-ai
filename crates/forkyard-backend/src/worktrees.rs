@@ -364,13 +364,16 @@ fn session_worktrees(
     Ok(trees)
 }
 
-/// The repositories whose worktrees Forkyard lists, with the name shown for each.
+/// Scan each repository once. Its label is a fallback for orphaned worktrees.
 fn repositories(workspace: &Workspace) -> BTreeMap<PathBuf, String> {
     let mut repositories = BTreeMap::new();
     for project in &workspace.projects {
         for folder in project.folders() {
             if folder.target_branch.is_some() {
-                repositories.insert(folder.path, project.name.clone());
+                repositories
+                    .entry(folder.path)
+                    .and_modify(|name| *name = "Shared repository".to_owned())
+                    .or_insert_with(|| project.name.clone());
             }
         }
     }
@@ -427,7 +430,9 @@ fn entry(
     Entry {
         repository: repository.to_path_buf(),
         path: tree.path.clone(),
-        project: project.to_owned(),
+        project: session
+            .and_then(|s| workspace.projects.iter().find(|p| p.id == s.project_id))
+            .map_or_else(|| project.to_owned(), |p| p.name.clone()),
         session: session.map(|s| s.title.clone()),
         branch,
         archived: session.is_some_and(|s| s.is_archived()),

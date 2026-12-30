@@ -25,8 +25,8 @@ pub struct Project {
     pub id: ProjectId,
     pub name: String,
     pub repository: PathBuf,
-    /// The branch the merge queue lands work on. Recorded from the checkout
-    /// when the project is added; changed in Merge queue settings.
+    /// The branch the merge queue lands work on. Initially the branch chosen
+    /// when adding the project, or the checkout's current branch.
     pub target_branch: String,
     /// Starting point for new worktrees in the primary repository. Empty uses
     /// the target branch; this never changes the integration target.
@@ -189,6 +189,54 @@ impl Project {
 }
 
 impl Workspace {
+    /// Show the branch in the suggested name when the folder is already in
+    /// the sidebar. Names also identify projects in commands and links.
+    pub fn suggested_project_name(&self, repository: &Path, branch: &str) -> Option<String> {
+        let name = repository.file_name()?.to_string_lossy();
+        Some(
+            if self.projects.iter().any(|p| p.repository == repository) {
+                format!("{name} ({branch})")
+            } else {
+                name.into_owned()
+            },
+        )
+    }
+
+    /// Only primary Git repositories can be shared. Each project needs its
+    /// own worktree base, including when that base follows the queue target.
+    pub fn check_project_base(
+        &self,
+        repository: &Path,
+        branch: &str,
+        own: Option<ProjectId>,
+    ) -> Result<()> {
+        let branch = branch.trim();
+        for other in self.projects.iter().filter(|p| Some(p.id) != own) {
+            ensure!(
+                !other
+                    .additional_folders
+                    .iter()
+                    .any(|f| f.path == repository),
+                "This folder is already part of “{}”",
+                other.name
+            );
+            if other.repository != repository {
+                continue;
+            }
+            ensure!(
+                other.is_user_project() && !other.target_branch.is_empty() && !branch.is_empty(),
+                "This folder is already registered in “{}”",
+                other.name
+            );
+            ensure!(
+                other.base_branch() != Some(branch),
+                "“{}” already uses {branch}. Choose a different base branch.",
+                other.name
+            );
+        }
+        Ok(())
+    }
+
     pub fn add_project(
         &mut self,
         name: impl Into<String>,
@@ -199,14 +247,10 @@ impl Workspace {
         let target_branch = target_branch.into();
         ensure!(!name.trim().is_empty(), "Give the project a name");
         ensure!(repository.is_absolute(), "Repository path must be absolute");
-        ensure!(
-            !self
-                .projects
-                .iter()
-                .flat_map(Project::folders)
-                .any(|folder| folder.path == repository),
-            "This repository is already registered"
-        );
+        self.check_project_base(&repository, &target_branch, None)?;
+        if self.projects.iter().any(|p| p.repository == repository) {
+            self.free_project_name(&name, None)?;
+        }
         let id = Uuid::new_v4();
         self.projects.push(Project {
             merge_agent: Default::default(),

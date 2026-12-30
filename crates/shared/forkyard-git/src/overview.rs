@@ -64,6 +64,7 @@ pub struct UntrackedFiles {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Repository {
+    /// Opaque selection and fetch key. Shared repositories have one per project.
     pub id: PathBuf,
     /// Every contributing project (including those contributing session worktrees) is inactive.
     #[serde(default)]
@@ -151,7 +152,17 @@ pub fn scan(
     project_ids: Option<&BTreeSet<ProjectId>>,
 ) -> Overview {
     let mut overview = Overview::default();
-    let mut folders = BTreeMap::<PathBuf, Folder>::new();
+    // Keep the original checkout and session worktrees with the project whose
+    // base they compare against, even when the filter hides its sibling.
+    let mut seen = BTreeSet::new();
+    let shared: BTreeSet<_> = workspace
+        .projects
+        .iter()
+        .filter(|p| p.is_user_project() && !seen.insert(&p.repository))
+        .map(|p| &p.repository)
+        .collect();
+    let mut scoped = BTreeSet::new();
+    let mut folders = BTreeMap::<(PathBuf, Option<ProjectId>), Folder>::new();
     let includes = |id: &ProjectId| project_ids.is_none_or(|ids| ids.contains(id));
     let mut inactive_projects = BTreeSet::new();
     for project in workspace.projects.iter().filter(|p| includes(&p.id)) {
@@ -160,6 +171,9 @@ pub fn scan(
         }
         if !project.is_user_project() {
             continue;
+        }
+        if shared.contains(&project.repository) {
+            scoped.insert(project.id);
         }
         for (index, folder) in project.folders().into_iter().enumerate() {
             let (name, base) = if index == 0 {
@@ -178,7 +192,8 @@ pub fn scan(
                     folder.target_branch,
                 )
             };
-            let entry = folders.entry(folder.path).or_default();
+            let scope = (index == 0 && scoped.contains(&project.id)).then_some(project.id);
+            let entry = folders.entry((folder.path, scope)).or_default();
             entry.has_active_project |= !project.inactive;
             if index == 0 || entry.project.is_none() {
                 entry.project = Some((name, base));
@@ -197,8 +212,10 @@ pub fn scan(
         };
         match paths {
             Ok(paths) => {
-                for path in paths {
-                    let entry = folders.entry(path).or_default();
+                for (index, path) in paths.into_iter().enumerate() {
+                    let scope = (index == 0 && scoped.contains(&session.project_id))
+                        .then_some(session.project_id);
+                    let entry = folders.entry((path, scope)).or_default();
                     entry.has_active_project |= !inactive_projects.contains(&session.project_id);
                     entry.sessions.push((session.id, session.title.clone()));
                 }
@@ -211,10 +228,14 @@ pub fn scan(
         }
     }
 
-    let mut groups = BTreeMap::<PathBuf, Group>::new();
-    for (path, folder) in folders {
+    let mut groups = BTreeMap::<(PathBuf, Option<ProjectId>), Group>::new();
+    for ((path, scope), folder) in folders {
         match locate(&path) {
-            Ok((root, id)) => groups.entry(id).or_default().folders.push((root, folder)),
+            Ok((root, id)) => groups
+                .entry((id, scope))
+                .or_default()
+                .folders
+                .push((root, folder)),
             Err(error) => {
                 let detail = format!("{} · {error:#}", path.display());
                 for (id, name) in folder.sessions {
@@ -234,11 +255,12 @@ pub fn scan(
             }
         }
     }
-    for (id, group) in groups {
-        let requested = references.get(&id).unwrap_or(&Reference::Default);
-        overview
-            .repositories
-            .push(group.snapshot(&id, requested, fetch == Some(id.as_path())));
+    for ((id, scope), group) in groups {
+        let key = scope.map_or_else(|| id.clone(), |project| id.join(project.to_string()));
+        let requested = references.get(&key).unwrap_or(&Reference::Default);
+        let mut repo = group.snapshot(&id, requested, fetch == Some(key.as_path()));
+        repo.id = key;
+        overview.repositories.push(repo);
     }
     overview.repositories.sort_by_key(|repo| {
         (

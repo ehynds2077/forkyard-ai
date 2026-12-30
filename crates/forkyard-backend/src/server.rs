@@ -118,6 +118,7 @@ impl Server {
                     PROJECT_RENAME_CAPABILITY,
                     PROJECT_ICON_CAPABILITY,
                     PROJECT_CREATION_CAPABILITY,
+                    PROJECT_BASE_CAPABILITY,
                     WORKTREE_LIST_CAPABILITY,
                     WORKTREE_INSPECT_CAPABILITY,
                     DEFAULT_AGENT_CAPABILITY,
@@ -423,8 +424,16 @@ impl Server {
                 pending.persist(directory.join("viewer.json"))?;
             }
             Command::Watch { .. } => unreachable!("Watch is handled before mutation dispatch"),
-            Command::AddProject { path, name } => {
-                return Ok(json!(self.controller.add_project(path, name)?));
+            Command::AddProject {
+                path,
+                name,
+                base_branch,
+            } => {
+                return Ok(json!(self.controller.add_project_with_base(
+                    path,
+                    name,
+                    base_branch.as_deref()
+                )?));
             }
             Command::CreateProject { path, name } => {
                 return Ok(json!(self.controller.create_project(path, name)?));

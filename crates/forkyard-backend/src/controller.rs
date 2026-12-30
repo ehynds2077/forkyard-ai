@@ -443,20 +443,38 @@ impl Controller {
     }
 
     pub fn add_project(&mut self, path: &Path, name: &str) -> Result<ProjectId> {
+        self.add_project_with_base(path, name, None)
+    }
+
+    pub fn add_project_with_base(
+        &mut self,
+        path: &Path,
+        name: &str,
+        base_branch: Option<&str>,
+    ) -> Result<ProjectId> {
         let folder = inspect_folder(path)?;
+        let target = match base_branch {
+            Some(branch) => {
+                let branch = branch.trim();
+                let current = folder
+                    .target_branch
+                    .as_deref()
+                    .context("Choose a Git repository with a branch and an initial commit")?;
+                if branch != current {
+                    forkyard_git::check_target_branch(&folder.path, branch)?;
+                }
+                branch.to_owned()
+            }
+            None => folder.target_branch.unwrap_or_default(),
+        };
         let name = if name.trim().is_empty() {
-            folder
-                .path
-                .file_name()
+            self.workspace
+                .suggested_project_name(&folder.path, &target)
                 .context("Give the project a name")?
-                .to_string_lossy()
-                .into_owned()
         } else {
             name.trim().to_owned()
         };
-        self.commit(|state| {
-            state.add_project(name, folder.path, folder.target_branch.unwrap_or_default())
-        })
+        self.commit(|state| state.add_project(name, folder.path, target))
     }
 
     /// Make the folder `path` with a new Git repository, and add it as a project.
@@ -480,6 +498,19 @@ impl Controller {
         default: &str,
         favorites: &[String],
     ) -> Result<()> {
+        let project = self
+            .workspace
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .context("Project not found")?;
+        let base = if default.trim().is_empty() {
+            &project.target_branch
+        } else {
+            default
+        };
+        self.workspace
+            .check_project_base(&project.repository, base, Some(id))?;
         self.commit(|state| {
             let project = state
                 .projects
@@ -682,24 +713,26 @@ impl Controller {
             cwd.is_dir(),
             "The session's working folder is not a directory"
         );
-        // Reuse the most specific matching project, but keep this conversation's exact cwd.
+        let folder = inspect_folder(&cwd)?;
+        // Prefer the most specific folder. When projects share it, prefer
+        // the one based on the branch in this checkout.
         let project = self
             .workspace
             .projects
             .iter()
             .flat_map(|project| {
                 project.folders().into_iter().filter_map(move |folder| {
-                    folder
-                        .path
-                        .canonicalize()
-                        .ok()
-                        .map(|path| (project.id, path))
+                    folder.path.canonicalize().ok().map(|path| (project, path))
                 })
             })
             .filter(|(_, path)| cwd.starts_with(path))
-            .max_by_key(|(_, path)| path.components().count())
-            .map(|(id, _)| id);
-        let folder = inspect_folder(&cwd)?;
+            .max_by_key(|(project, path)| {
+                (
+                    path.components().count(),
+                    project.base_branch() == folder.target_branch.as_deref(),
+                )
+            })
+            .map(|(project, _)| project.id);
         let title = conversation.title();
         self.commit(|state| {
             let project = match project {
@@ -2870,6 +2903,106 @@ mod tests {
             .unwrap();
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
         controller.commit_provisioned(outcome).unwrap();
+    }
+
+    #[test]
+    fn projects_sharing_a_checkout_keep_their_worktrees_and_merge_targets_separate() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut controller, _) = fixture(directory.path());
+        let repo = directory.path().join("apps");
+        let nested = repo.join("src");
+        std::fs::create_dir_all(&nested).unwrap();
+        test_git(&repo, ["init", "-b", "web/develop"]).unwrap();
+        commit_test_file(&repo, "web\n");
+        test_git(&repo, ["checkout", "-b", "mobile/develop"]).unwrap();
+        commit_test_file(&repo, "mobile\n");
+        test_git(&repo, ["checkout", "web/develop"]).unwrap();
+        let web = controller.add_project(&repo, "Web").unwrap();
+        let mobile = controller
+            .add_project_with_base(&nested, "", Some(" mobile/develop "))
+            .unwrap();
+        assert_ne!(web, mobile);
+        assert!(controller.add_project(&nested, "Duplicate").is_err());
+        assert!(
+            controller
+                .add_project_with_base(&repo, "Missing", Some("missing"))
+                .is_err()
+        );
+        assert!(
+            controller
+                .set_project_branches(web, "mobile/develop", &[])
+                .is_err()
+        );
+        assert!(controller.set_merge_target(mobile, "web/develop").is_err());
+        controller
+            .set_project_branches(web, "web/develop", &["web/stable".into()])
+            .unwrap();
+
+        let web_session = provision_test_session(&mut controller, web);
+        let mobile_session = provision_test_session(&mut controller, mobile);
+        let saved = controller.store.load().unwrap();
+        let inventory = crate::worktrees::list(&saved, &controller.data_root, &HashSet::new());
+        let overview = forkyard_git::overview::scan(
+            &saved,
+            &Default::default(),
+            None,
+            Some(&[web, mobile].into()),
+        );
+        assert_eq!(overview.repositories.len(), 2);
+        assert_ne!(overview.repositories[0].id, overview.repositories[1].id);
+        for (id, session, name, branch, content) in [
+            (web, web_session, "Web", "web/develop", "web\n"),
+            (
+                mobile,
+                mobile_session,
+                "apps (mobile/develop)",
+                "mobile/develop",
+                "mobile\n",
+            ),
+        ] {
+            let project = saved.projects.iter().find(|p| p.id == id).unwrap();
+            assert_eq!(project.name, name);
+            assert_eq!(project.repository, repo.canonicalize().unwrap());
+            assert_eq!(project.base_branch(), Some(branch));
+            assert_eq!(project.target_branch, branch);
+            assert_eq!(project.favorite_base_branches.is_empty(), id == mobile);
+            let tree = saved.session(session).unwrap().worktree.as_ref().unwrap();
+            assert_eq!(
+                std::fs::read_to_string(tree.path.join("app.txt")).unwrap(),
+                content
+            );
+            let entry = inventory
+                .entries
+                .iter()
+                .find(|e| e.branch == tree.branch)
+                .unwrap();
+            assert_eq!(entry.project, name);
+            let group = overview
+                .repositories
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap();
+            assert_eq!(group.base, branch);
+            let sessions: Vec<_> = group
+                .rows
+                .iter()
+                .filter_map(|row| match row.key {
+                    forkyard_git::overview::Reference::Session(id, _) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(sessions, [session]);
+            controller.enqueue_merge(session, "Test".into()).unwrap();
+            let job = controller.workspace.integrations.last().unwrap();
+            assert_eq!(job.project_id, id);
+            assert_eq!(job.merge.as_ref().unwrap().sources[0].target, branch);
+        }
+        assert_eq!(
+            test_git(&repo, ["branch", "--show-current"])
+                .unwrap()
+                .trim(),
+            "web/develop"
+        );
     }
 
     #[test]

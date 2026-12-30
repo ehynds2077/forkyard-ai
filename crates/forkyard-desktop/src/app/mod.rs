@@ -1285,13 +1285,21 @@ impl ForkyardApp {
 
     fn dialogs(&mut self, ctx: &egui::Context) {
         if self.project_add.open {
-            match self.project_add.show(ctx, self.folder_picker.is_open()) {
+            match self.project_add.show(
+                ctx,
+                self.folder_picker.is_open(),
+                &self.controller.workspace,
+            ) {
                 Some(AddAction::Choose(target, initial)) => {
                     self.folder_picker.open(target, initial, ctx);
                 }
-                Some(AddAction::Add { path, name }) => {
+                Some(AddAction::Add {
+                    path,
+                    name,
+                    base_branch,
+                }) => {
                     let result = folder_picker::folder_path(&path)
-                        .and_then(|path| self.controller.add_project(&path, &name));
+                        .and_then(|path| self.controller.add_project(&path, &name, base_branch));
                     self.project_added(result);
                 }
                 Some(AddAction::Create { path, name }) => {

@@ -1,6 +1,6 @@
 use forkyard_core::{
-    IntegrationJob, IntegrationStatus, ManagerNotification, Provider, SessionRole, SessionStatus,
-    Store, Workspace,
+    IntegrationJob, IntegrationStatus, ManagerNotification, ProjectFolder, Provider, SessionRole,
+    SessionStatus, Store, Workspace,
 };
 
 fn fixture() -> (Workspace, forkyard_core::SessionId) {
@@ -257,6 +257,32 @@ fn deleting_a_project_takes_its_sessions_and_todos_and_leaves_other_projects_alo
     // The sessions' saved history is cleaned up as when deleting them one by one.
     assert_eq!(state.pending_session_deletions, [first, second]);
     assert!(state.delete_project(doomed).is_err());
+}
+
+#[test]
+fn only_primary_repositories_with_distinct_worktree_bases_can_be_shared() {
+    let mut state = Workspace::default();
+    let repo = std::env::temp_dir().join("apps");
+    let extra = repo.with_file_name("extra");
+    let plain = repo.with_file_name("plain");
+    let first = state.add_project("First", repo.clone(), "main").unwrap();
+    state.projects[0].default_base_branch = "develop".into();
+    assert!(
+        state
+            .add_project("Same base", repo.clone(), "develop")
+            .is_err()
+    );
+    assert!(state.add_project("No branch", repo.clone(), "").is_err());
+    state.add_project("Second", repo.clone(), "stable").unwrap();
+    state.add_project("Plain", plain.clone(), "").unwrap();
+    assert!(state.add_project("Duplicate", plain, "main").is_err());
+    let folder = |path| ProjectFolder {
+        path,
+        target_branch: Some("main".into()),
+    };
+    assert!(state.add_folder(first, folder(repo)).is_err());
+    state.add_folder(first, folder(extra.clone())).unwrap();
+    assert!(state.add_project("Duplicate", extra, "stable").is_err());
 }
 
 #[test]

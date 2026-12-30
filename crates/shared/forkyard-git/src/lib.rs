@@ -104,7 +104,7 @@ impl Repository {
         let common_dir = common_dir(&root)?;
         ensure!(
             Path::new(git_dir.trim()).canonicalize()? == common_dir,
-            "Register the repository's original checkout, not a linked worktree. This keeps one integration queue per repository."
+            "Register the repository's original checkout and choose the project's base branch there."
         );
         let target_branch = git(&root, ["symbolic-ref", "--quiet", "--short", "HEAD"])
             .context("Open a repository with a local branch checked out; detached HEAD needs an explicit target")?;

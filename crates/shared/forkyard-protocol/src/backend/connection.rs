@@ -151,6 +151,22 @@ pub fn exchange_typed<T: serde::de::DeserializeOwned>(
             "Update the Forkyard backend to create projects"
         );
     }
+    // An older backend would silently register the checked-out branch.
+    if matches!(
+        command,
+        Command::AddProject {
+            base_branch: Some(_),
+            ..
+        }
+    ) {
+        ensure!(
+            endpoint
+                .capabilities
+                .iter()
+                .any(|c| c == PROJECT_BASE_CAPABILITY),
+            "Update the Forkyard backend to choose a project's base branch"
+        );
+    }
     if matches!(command, Command::MarkSeen(_)) {
         ensure!(
             endpoint

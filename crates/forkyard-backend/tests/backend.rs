@@ -377,6 +377,7 @@ fn repeated_mutations_are_deduplicated_and_questions_have_one_answer() {
     let command = Command::AddProject {
         path: fixture.dir.path().into(),
         name: "Second".into(),
+        base_branch: None,
     };
     let first = fixture.request(client, id, command.clone()).result.unwrap();
     assert_eq!(first, fixture.request(client, id, command).result.unwrap());

@@ -325,6 +325,10 @@ impl Controller {
             return Ok(());
         }
         ensure!(!branch.is_empty(), "Choose a target branch");
+        if saved.default_base_branch.trim().is_empty() {
+            self.workspace
+                .check_project_base(&saved.repository, branch, Some(project))?;
+        }
         forkyard_git::check_target_branch(&saved.repository, branch)?;
         // An open item keeps the branch it was captured for: it would still land
         // on the old target, and a resubmission for the new one could not replace it.

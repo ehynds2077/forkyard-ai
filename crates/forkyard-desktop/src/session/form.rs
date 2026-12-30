@@ -551,12 +551,14 @@ impl NewSessionDialog {
     fn worktree_options(&mut self, ui: &mut egui::Ui, workspace: &Workspace) {
         ui.checkbox(&mut self.isolated, "Create a new worktree")
             .on_hover_text("Give each Git repository its own branch and checkout. Other folders stay shared. Turn off to use the current folders and branches.");
-        if self.isolated
-            && let Some(project) = workspace
-                .projects
-                .iter()
-                .find(|p| Some(p.id) == self.project)
-        {
+        let Some(project) = workspace
+            .projects
+            .iter()
+            .find(|p| Some(p.id) == self.project)
+        else {
+            return;
+        };
+        if self.isolated {
             self.branch_picker
                 .set_repository(&project.repository, ui.ctx());
             let help = if project.additional_folders.is_empty() {
@@ -573,6 +575,12 @@ impl NewSessionDialog {
                     crate::project::branch_picker::shortcuts(ui, &mut self.base, project);
                 });
             });
+        } else if workspace
+            .projects
+            .iter()
+            .any(|p| p.id != project.id && p.repository == project.repository)
+        {
+            ui.add(egui::Label::new(RichText::new("This folder is shared by several projects. Without a worktree, the session uses the branch currently checked out.").small().color(theme::wait())).wrap());
         }
     }
 }
