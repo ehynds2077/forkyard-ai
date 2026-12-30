@@ -9,10 +9,24 @@ use std::{
 };
 
 #[test]
-fn imported_transcripts_populate_chat_without_waiting_for_a_new_hook() {
+fn codex_history_appears_without_waiting_for_a_new_hook() {
+    check_history(
+        Provider::Codex,
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Saved answer from the external terminal"}]}}),
+    );
+}
+
+#[test]
+fn claude_history_appears_without_waiting_for_a_new_hook() {
+    check_history(
+        Provider::Claude,
+        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Saved answer from the external terminal"}]}}),
+    );
+}
+
+fn check_history(provider: Provider, message: serde_json::Value) {
     let directory = tempfile::tempdir().unwrap();
     let transcript = directory.path().join("old-session.jsonl");
-    let message = json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Saved answer from the external terminal"}]}});
     std::fs::write(&transcript, format!("{message}\n")).unwrap();
     let mut runtime = Supervisor::new(directory.path().join("forkyard-history"), Arc::new(|| {}));
     let id = uuid::Uuid::new_v4();
@@ -30,9 +44,7 @@ fn imported_transcripts_populate_chat_without_waiting_for_a_new_hook() {
         plan.executable = "/bin/sh".into();
         plan.args = vec!["-c".into(), "while read -r line; do :; done".into()];
     }
-    runtime
-        .start(id, &plan, Some(Provider::Codex), run)
-        .unwrap();
+    runtime.start(id, &plan, Some(provider), run).unwrap();
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
         if runtime.history(id).unwrap().iter().any(|event| matches!(&event.kind, AgentEventKind::Message { role: MessageRole::Assistant, text, .. } if text == "Saved answer from the external terminal")) { break; }

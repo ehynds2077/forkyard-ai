@@ -356,17 +356,21 @@ Any session can also delegate if you ask it to. It can have up to five **subsess
 
 ## Importing a session
 
-You can bring in a conversation you started outside Forkyard. It keeps its original folder. Only Codex conversations can be imported so far.
+You can bring in a local Claude Code or Codex conversation you started outside Forkyard. It keeps its original working folder and history.
 
-Press ⌘K and search for **Import a session**, or use the button on an empty dashboard. From a terminal:
+Press ⌘K and search for **Import a session**, or use the button on an empty dashboard. Choose an agent from **All agents**, search by name, folder, or session ID, then choose **Open in Forkyard**. You can also import from a terminal.
 
 ```sh
+forkyard open claude              # choose from a list
+forkyard open claude SESSION_ID
+forkyard open claude --current    # from inside the conversation
+
 forkyard open codex               # choose from a list
 forkyard open codex SESSION_ID
 forkyard open codex --current     # from inside the conversation
 ```
 
-Exit the original terminal, then choose **Resume** in Forkyard.
+If you use a custom `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, run the command in the terminal with that setting. Importing leaves the session idle. Exit the original conversation in its terminal, then choose **Resume** in Forkyard.
 
 ## Instructions for agents
 

@@ -639,8 +639,8 @@ impl Controller {
         Ok(plan)
     }
 
-    /// Asks the agent's own CLI for the conversations it saved, or for one of
-    /// them. Runs off the controller thread, as `model_catalog_query` does.
+    /// Finds the agent's saved conversations, or one by ID. Runs off the
+    /// controller thread, as `model_catalog_query` does.
     pub fn conversations_query(
         &self,
         provider: Provider,
@@ -1122,6 +1122,10 @@ impl Controller {
                 prompt: &prompt,
                 instructions: &instructions,
                 resume_id: session.provider_session_id.as_deref(),
+                imported_home: session
+                    .imported
+                    .as_ref()
+                    .map(|origin| origin.home.as_path()),
                 helper: &self.runtime.helper()?,
                 session_state_directory: &self.runtime.session_directory(id),
                 session_directory: &run_directory,
@@ -1136,14 +1140,12 @@ impl Controller {
         if session.role == SessionRole::Integrator {
             plan.env.insert("FORKYARD_ROLE".into(), "integrator".into());
         }
-        if let Some(origin) = &session.imported {
-            plan.env.insert(
-                conversation_store(session.provider)?.variable.into(),
-                origin.home.as_os_str().into(),
-            );
-            if let Some(transcript) = &origin.transcript {
-                forkyard_protocol::agent::seed_observer_transcript(&run_directory, transcript)?;
-            }
+        if let Some(transcript) = session
+            .imported
+            .as_ref()
+            .and_then(|origin| origin.transcript.as_ref())
+        {
+            forkyard_protocol::agent::seed_observer_transcript(&run_directory, transcript)?;
         }
         // Once the plan names the agent's home, which says what servers it has.
         if session.kind == SessionKind::Agent {
@@ -2968,7 +2970,9 @@ mod tests {
             assert_eq!(project.favorite_base_branches.is_empty(), id == mobile);
             let tree = saved.session(session).unwrap().worktree.as_ref().unwrap();
             assert_eq!(
-                std::fs::read_to_string(tree.path.join("app.txt")).unwrap(),
+                std::fs::read_to_string(tree.path.join("app.txt"))
+                    .unwrap()
+                    .replace("\r\n", "\n"),
                 content
             );
             let entry = inventory
@@ -3278,6 +3282,50 @@ mod tests {
         );
         assert!(!controller.default_worktree());
         assert_eq!(controller.default_provider(), Some(Provider::Pi));
+    }
+
+    #[test]
+    fn claude_import_remembers_the_transcript_and_reuses_the_idle_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut controller, _) = fixture(dir.path());
+        let home = dir.path().join("claude home");
+        let project = home.join("projects/bucket");
+        let cwd = dir.path().join("nested project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let external = uuid::Uuid::new_v4().to_string();
+        let transcript = project.join(format!("{external}.jsonl"));
+        let user = serde_json::json!({"type":"user","sessionId":external,"cwd":cwd,
+            "message":{"role":"user","content":"Fix the header"}});
+        std::fs::write(&transcript, format!("{user}\n")).unwrap();
+        let alias = home.join("projects").join("..");
+        let query = controller
+            .conversations_query(Provider::Claude, &alias, Some(external.clone()))
+            .unwrap();
+        let found: Vec<SavedConversation> = serde_json::from_value(query().unwrap()).unwrap();
+        assert_eq!(found.len(), 1);
+        let id = controller.import_conversation(&found[0], &alias).unwrap();
+        assert_eq!(
+            controller.import_conversation(&found[0], &home).unwrap(),
+            id
+        );
+        assert!(!controller.runtime.is_running(id));
+        assert_eq!(
+            controller.workspace.working_folders(id).unwrap(),
+            vec![cwd.canonicalize().unwrap()]
+        );
+        let saved = controller.store.load().unwrap();
+        let session = saved.session(id).unwrap();
+        assert_eq!(session.provider, Provider::Claude);
+        assert_eq!(session.provider_session_id.as_ref(), Some(&external));
+        assert!(session.prompt.is_empty());
+        assert!(!session.resume_on_startup);
+        let origin = session.imported.as_ref().unwrap();
+        assert_eq!(origin.home, home.canonicalize().unwrap());
+        assert_eq!(
+            origin.transcript.as_ref(),
+            Some(&transcript.canonicalize().unwrap())
+        );
     }
 
     #[test]

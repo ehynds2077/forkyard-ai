@@ -205,11 +205,13 @@ mod tests {
     #[test]
     fn only_agents_whose_conversations_can_be_imported_are_accepted() {
         assert!(importable_agent("codex").is_some());
-        assert!(importable_agent("claude").is_none());
-        let error = handle_cli(&["open".into(), "claude".into()]).unwrap_err();
+        let (provider, store) = importable_agent("claude").unwrap();
+        assert_eq!(provider, Provider::Claude);
+        assert_eq!(store.current, "CLAUDE_CODE_SESSION_ID");
+        let error = handle_cli(&["open".into(), "pi".into()]).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Usage: forkyard open codex [SESSION_ID | --current]"
+            "Usage: forkyard open codex|claude [SESSION_ID | --current]"
         );
     }
 }

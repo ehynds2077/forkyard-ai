@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.4.2
+
+- Import local Claude Code conversations alongside Codex sessions. Press
+  **⌘K** (Ctrl+K on Windows), choose **Import a session**, then filter by
+  **Claude Code**. Imported sessions stay idle until you choose **Resume**.
+  Exit the original conversation first, then continue in Forkyard with the
+  same working folder and history.
+- Run `forkyard open claude` to browse saved conversations from the terminal
+  or `forkyard open claude SESSION_ID` to import one directly. From inside
+  a conversation, ask Claude to run `forkyard open claude --current`.
+
 ## 0.4.1
 
 - Add the same Git repository as separate projects by choosing a different

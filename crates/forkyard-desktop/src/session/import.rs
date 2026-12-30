@@ -7,16 +7,22 @@ use forkyard_core::{Provider, Workspace};
 use forkyard_protocol::{backend::Command, client::Rpc};
 use std::{path::PathBuf, sync::mpsc};
 
-/// The conversations found, and what went wrong with an agent that has none.
-type Found = (Vec<SavedConversation>, Option<String>);
+type Found = Result<Vec<SavedConversation>, String>;
+
+struct Source {
+    provider: Provider,
+    home: PathBuf,
+    pending: Option<mpsc::Receiver<Found>>,
+    error: Option<String>,
+}
 
 pub struct ImportDialog {
     /// The agents to look in, and the folder each keeps its data in.
-    sources: Vec<(Provider, PathBuf)>,
+    sources: Vec<Source>,
+    conversations: Vec<SavedConversation>,
+    filter: Option<Provider>,
     rpc: Rpc,
     requested_id: Option<String>,
-    pending: Option<mpsc::Receiver<Found>>,
-    conversations: Vec<SavedConversation>,
     query: String,
     selected: usize,
     focus: bool,
@@ -50,11 +56,19 @@ impl ImportDialog {
         ctx: &egui::Context,
     ) -> Self {
         let mut dialog = Self {
-            sources,
+            sources: sources
+                .into_iter()
+                .map(|(provider, home)| Source {
+                    provider,
+                    home,
+                    pending: None,
+                    error: None,
+                })
+                .collect(),
+            conversations: vec![],
+            filter: None,
             rpc,
             requested_id,
-            pending: None,
-            conversations: vec![],
             query: String::new(),
             selected: 0,
             focus: true,
@@ -65,46 +79,50 @@ impl ImportDialog {
     }
 
     fn refresh(&mut self, ctx: &egui::Context) {
-        let (sender, receiver) = mpsc::channel();
-        let rpc = self.rpc.clone();
-        let sources = self.sources.clone();
-        let id = self.requested_id.clone();
-        let ctx = ctx.clone();
-        self.pending = Some(receiver);
+        self.selected = 0;
+        self.conversations.clear();
         self.error = None;
-        std::thread::spawn(move || {
-            let mut found: Found = Default::default();
-            for (provider, home) in sources {
-                match rpc.call::<Vec<SavedConversation>>(Command::Conversations {
-                    provider,
-                    home,
-                    id: id.clone(),
-                }) {
-                    Ok(conversations) => found.0.extend(conversations),
-                    Err(error) => found.1 = Some(format!("{error:#}")),
-                }
-            }
-            found.0.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
-            let _ = sender.send(found);
-            ctx.request_repaint();
-        });
+        // A slow or unavailable CLI should not prevent browsing another agent.
+        for source in &mut self.sources {
+            let (sender, receiver) = mpsc::channel();
+            let rpc = self.rpc.clone();
+            let request = Command::Conversations {
+                provider: source.provider,
+                home: source.home.clone(),
+                id: self.requested_id.clone(),
+            };
+            let ctx = ctx.clone();
+            source.pending = Some(receiver);
+            source.error = None;
+            std::thread::spawn(move || {
+                let _ = sender.send(rpc.call(request).map_err(|error| format!("{error:#}")));
+                ctx.request_repaint();
+            });
+        }
     }
 
     /// Returns the one conversation that was asked for, once it is found.
     pub fn poll(&mut self) -> Option<SavedConversation> {
-        let found = match self.pending.as_ref()?.try_recv() {
-            Ok(found) => found,
-            Err(mpsc::TryRecvError::Empty) => return None,
-            Err(mpsc::TryRecvError::Disconnected) => (
-                vec![],
-                Some("The list stopped loading. Try Refresh.".into()),
-            ),
-        };
-        self.pending = None;
-        self.selected = 0;
-        (self.conversations, self.error) = found;
-        if self.error.is_none() && self.requested_id.take().is_some() {
-            return self.conversations.first().cloned();
+        for source in &mut self.sources {
+            let Some(pending) = &source.pending else {
+                continue;
+            };
+            match pending.try_recv() {
+                Ok(Ok(found)) => {
+                    self.conversations.extend(found);
+                    self.conversations
+                        .sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+                }
+                Ok(Err(error)) => source.error = Some(error),
+                Err(mpsc::TryRecvError::Empty) => continue,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    source.error = Some("The list stopped loading. Try Refresh.".into());
+                }
+            }
+            source.pending = None;
+            if source.error.is_none() && self.requested_id.take().is_some() {
+                return self.conversations.first().cloned();
+            }
         }
         None
     }
@@ -113,8 +131,8 @@ impl ImportDialog {
     pub fn home(&self, conversation: &SavedConversation) -> Option<PathBuf> {
         self.sources
             .iter()
-            .find(|(provider, _)| *provider == conversation.provider)
-            .map(|(_, home)| home.clone())
+            .find(|source| source.provider == conversation.provider)
+            .map(|source| source.home.clone())
     }
 
     pub fn show(
@@ -126,11 +144,7 @@ impl ImportDialog {
         let response = theme::modal(ctx, "import_session").show(ctx, |ui| {
             ui.set_width(660.0_f32.min(ctx.content_rect().width() - 64.0));
             ui.heading("Import a session");
-            ui.weak(format!(
-                "Continue a conversation you started outside Forkyard, in its original folder. \
-                 Works with {} so far.",
-                importable_agents()
-            ));
+            ui.weak("Continue a conversation you started outside Forkyard in its original folder.");
             ui.add_space(8.0);
             let input_id = egui::Id::unique("import_session_search");
             let focused = ui.memory(|memory| memory.has_focus(input_id));
@@ -142,6 +156,22 @@ impl ImportDialog {
                 )
             });
             ui.horizontal(|ui| {
+                if self.sources.len() > 1 {
+                    let before = self.filter;
+                    theme::combo_box("import_agent")
+                        .selected_text(self.filter.map_or("All agents", Provider::label))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.filter, None, "All agents");
+                            for source in &self.sources {
+                                ui.selectable_value(&mut self.filter, Some(source.provider), source.provider.label());
+                            }
+                        });
+                    if before != self.filter {
+                        self.focus = true;
+                        self.selected = 0;
+                        self.error = None;
+                    }
+                }
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .id(input_id)
@@ -156,7 +186,7 @@ impl ImportDialog {
                     self.selected = 0;
                 }
                 if ui
-                    .add_enabled(self.pending.is_none(), egui::Button::new("Refresh"))
+                    .add_enabled(self.sources.iter().all(|s| s.pending.is_none()), egui::Button::new("Refresh"))
                     .clicked()
                 {
                     self.refresh(ctx);
@@ -168,10 +198,14 @@ impl ImportDialog {
                 .split_whitespace()
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            let matches = self
-                .conversations
-                .iter()
+            let sources = self.sources.iter().filter(|s| self.filter.is_none_or(|p| p == s.provider));
+            let loading = sources.clone().any(|s| s.pending.is_some());
+            let matches = self.conversations.iter()
+                .filter(|c| self.filter.is_none_or(|p| p == c.provider))
                 .filter(|conversation| {
+                    if words.is_empty() {
+                        return true;
+                    }
                     let text = format!(
                         "{} {} {} {}",
                         conversation.provider.label(),
@@ -191,7 +225,7 @@ impl ImportDialog {
                 if down {
                     self.selected = (self.selected + 1).min(matches.len() - 1);
                 }
-                if enter && self.pending.is_none() {
+                if enter && !loading {
                     open = Some(matches[self.selected].clone());
                 }
             }
@@ -200,13 +234,14 @@ impl ImportDialog {
                 .id_salt("import_session_results")
                 .max_height((ctx.content_rect().height() - 330.0).clamp(130.0, 360.0))
                 .show(ui, |ui| {
-                    if self.pending.is_some() {
+                    if loading {
                         ui.horizontal(|ui| {
                             ui.spinner();
                             ui.label("Looking for saved conversations…");
                         });
-                    } else if self.error.is_none() && matches.is_empty() {
-                        ui.label(if self.conversations.is_empty() {
+                        return;
+                    } else if matches.is_empty() {
+                        ui.label(if words.is_empty() {
                             "No saved conversations found."
                         } else {
                             "No matching sessions."
@@ -248,7 +283,7 @@ impl ImportDialog {
                         } else {
                             updated_label(conversation.updated_at)
                         };
-                        ui.painter().text(
+                        let label = ui.painter().text(
                             rect.right_top() + egui::vec2(-10.0, 10.0),
                             egui::Align2::RIGHT_TOP,
                             format!("{} · {age}", conversation.provider.label()),
@@ -256,7 +291,7 @@ impl ImportDialog {
                             theme::subtle(),
                         );
                         for (text, size, y, width, color) in [
-                            (title, 14.0, 8.0, rect.width() - 130.0, theme::title()),
+                            (title, 14.0, 8.0, rect.width() - label.width() - 30.0, theme::title()),
                             (
                                 conversation.cwd.display().to_string(),
                                 12.0,
@@ -282,7 +317,7 @@ impl ImportDialog {
                         if response.clicked() {
                             self.selected = index;
                         }
-                        if response.double_clicked() && self.pending.is_none() {
+                        if response.double_clicked() {
                             open = Some((*conversation).clone());
                         }
                         response.on_hover_text(format!("{}\n{}", conversation.cwd.display(), conversation.id));
@@ -290,6 +325,12 @@ impl ImportDialog {
                 });
             if let Some(error) = &self.error {
                 ui.colored_label(theme::red(), error);
+            } else if matches.is_empty() {
+                for source in sources {
+                    if let Some(error) = &source.error {
+                        ui.colored_label(theme::red(), format!("{} · {error}", source.provider.label()));
+                    }
+                }
             }
             ui.add_space(8.0);
             ui.separator();
@@ -300,7 +341,7 @@ impl ImportDialog {
                 }
                 if ui
                     .add_enabled(
-                        !matches.is_empty() && self.pending.is_none(),
+                        !matches.is_empty() && !loading,
                         theme::primary("Open in Forkyard"),
                     )
                     .clicked()
@@ -318,8 +359,8 @@ impl ImportDialog {
             });
             egui::CollapsingHeader::new("Import from inside the conversation").show(ui, |ui| {
                 ui.weak("Ask the agent to run this command in the conversation you want to bring here:");
-                for (provider, home) in &self.sources {
-                    let agent = forkyard_agents::adapter(*provider).executable_name();
+                for source in &self.sources {
+                    let agent = forkyard_agents::adapter(source.provider).executable_name();
                     let command = format!("forkyard open {agent} --current");
                     ui.horizontal(|ui| {
                         ui.monospace(&command);
@@ -327,7 +368,7 @@ impl ImportDialog {
                             ui.ctx().copy_text(command.clone());
                         }
                     });
-                    ui.weak(format!("Its saved conversations are in {}", home.display()));
+                    ui.weak(format!("Its saved conversations are in {}", source.home.display()));
                 }
             });
         });

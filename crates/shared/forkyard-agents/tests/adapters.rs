@@ -18,6 +18,7 @@ fn agents_get_forkyard_credentials_in_their_shell_and_mcp_tools_only_on_request(
                     prompt: "Task",
                     instructions: "Coordinate carefully",
                     resume_id: None,
+                    imported_home: None,
                     helper,
                     session_state_directory: directory.path(),
                     session_directory: directory.path(),
@@ -73,6 +74,7 @@ fn claude_may_run_exactly_forkyards_commands_without_asking() {
             prompt: "Task",
             instructions: "Coordinate carefully",
             resume_id: None,
+            imported_home: None,
             helper: std::path::Path::new("/fixture/forkyard"),
             session_state_directory: directory.path(),
             session_directory: directory.path(),
@@ -186,6 +188,7 @@ fn a_chosen_model_and_effort_reach_claude_and_codex_as_their_own_options() {
         prompt: "--model is a word in this task",
         instructions: "Coordinate carefully",
         resume_id: None,
+        imported_home: None,
         helper: std::path::Path::new("/fixture/forkyard"),
         session_state_directory: directory.path(),
         session_directory: directory.path(),
@@ -276,6 +279,7 @@ fn providers_keep_prompts_as_data_and_observation_credentials_out_of_arguments()
             prompt: "Fix spaces; $(not-a-shell-command)",
             instructions: "Coordinate carefully",
             resume_id: None,
+            imported_home: None,
             helper: &helper,
             session_state_directory: directory.path(),
             session_directory: directory.path(),
@@ -311,9 +315,25 @@ fn providers_keep_prompts_as_data_and_observation_credentials_out_of_arguments()
             .launch(&LaunchContext {
                 prompt: "",
                 resume_id: Some("saved-conversation"),
+                imported_home: adapter(provider).conversations().map(|_| directory.path()),
                 ..context
             })
             .unwrap();
+        if let Some(store) = adapter(provider).conversations() {
+            assert_eq!(
+                resumed.env[std::ffi::OsStr::new(store.variable)],
+                directory.path().as_os_str()
+            );
+        }
+        if provider == Provider::Claude {
+            assert!(
+                resumed
+                    .args
+                    .windows(2)
+                    .any(|pair| pair[0] == "--resume" && pair[1] == "saved-conversation")
+            );
+            assert!(!resumed.args.iter().any(|arg| arg == "--session-id"));
+        }
         if provider == Provider::Codex {
             assert_eq!(
                 resumed.transport,
@@ -522,6 +542,7 @@ fn antigravity_configures_a_stable_workspace_and_a_fresh_hook_inbox_on_resume() 
         prompt: "--literal prompt",
         instructions: "Use Forkyard's worker tools.",
         resume_id: None,
+        imported_home: None,
         helper: &helper,
         session_state_directory: &state,
         session_directory: &first_run,

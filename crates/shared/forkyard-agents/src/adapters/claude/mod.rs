@@ -1,9 +1,11 @@
 mod background;
+mod conversations;
 mod models;
 
 use crate::events::{message_event, string};
 use crate::{
-    AgentAdapter, AgentEventKind, LaunchContext, LaunchPlan, MessageRole, ModelCatalog, UserSetup,
+    AgentAdapter, AgentEventKind, ConversationStore, LaunchContext, LaunchPlan, MessageRole,
+    ModelCatalog, SavedConversation, UserSetup,
 };
 use anyhow::{Context, Result};
 use forkyard_core::Provider;
@@ -16,6 +18,12 @@ use std::{
 };
 
 pub struct ClaudeAdapter;
+
+const HOME: ConversationStore = ConversationStore {
+    variable: "CLAUDE_CONFIG_DIR",
+    folder: ".claude",
+    current: "CLAUDE_CODE_SESSION_ID",
+};
 
 /// Adds one key to the settings the launch passes with `--settings`, which
 /// Claude Code reads on top of the user's own.
@@ -129,11 +137,17 @@ impl AgentAdapter for ClaudeAdapter {
             .to_string()
             .into(),
         ]);
-        if let Some(home) = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| std::env::home_dir().map(|home| home.join(".claude")))
-            && let Some(line) = status_line(&context.folders[0], &home, context.helper)
+        let home = HOME.home().ok();
+        // With CLAUDE_CONFIG_DIR set, Claude looks for .claude.json inside
+        // that directory. Keep its normal ~/.claude.json for default imports.
+        if let Some(imported) = context.imported_home
+            && std::env::var_os(HOME.variable).is_none()
+            && home.as_ref().and_then(|p| p.canonicalize().ok()).as_deref() == Some(imported)
+        {
+            plan.env.remove(std::ffi::OsStr::new(HOME.variable));
+        }
+        if let Some(home) = context.imported_home.or(home.as_deref())
+            && let Some(line) = status_line(&context.folders[0], home, context.helper)
         {
             add_setting(plan, "statusLine", line)?;
         }
@@ -181,7 +195,7 @@ impl AgentAdapter for ClaudeAdapter {
     /// the folder that holds Forkyard's worktrees once keeps every new worktree
     /// from showing the trust prompt.
     fn prepare(&self, setup: &UserSetup<'_>) -> Result<()> {
-        let config = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+        let config = match std::env::var_os(HOME.variable).filter(|dir| !dir.is_empty()) {
             Some(dir) => PathBuf::from(dir),
             None => std::env::home_dir().context("No home folder")?,
         }
@@ -218,6 +232,20 @@ impl AgentAdapter for ClaudeAdapter {
     }
     fn list_models(&self, plan: &LaunchPlan) -> Result<ModelCatalog> {
         models::list(plan)
+    }
+    fn conversations(&self) -> Option<ConversationStore> {
+        Some(HOME)
+    }
+    fn list_conversations(
+        &self,
+        plan: &LaunchPlan,
+        id: Option<&str>,
+    ) -> Result<Vec<SavedConversation>> {
+        let home = match plan.env.get(std::ffi::OsStr::new(HOME.variable)) {
+            Some(path) => PathBuf::from(path),
+            None => HOME.home()?,
+        };
+        conversations::list(&home, id)
     }
     fn decode_hook(&self, raw: &Value) -> Vec<AgentEventKind> {
         decode_hook(raw)

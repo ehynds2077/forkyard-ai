@@ -26,6 +26,8 @@ pub struct LaunchContext<'a> {
     pub prompt: &'a str,
     pub instructions: &'a str,
     pub resume_id: Option<&'a str>,
+    /// The agent's data folder for a conversation imported from another terminal.
+    pub imported_home: Option<&'a Path>,
     pub helper: &'a Path,
     /// Stable storage for configuration paths a provider keeps across launches.
     pub session_state_directory: &'a Path,
@@ -142,7 +144,7 @@ pub trait AgentAdapter: Sync {
     }
 
     /// The conversations the agent saved on its own, or only the one with `id`.
-    /// Asks the CLI as `list_models` does.
+    /// The plan includes the agent's data folder. Never start a turn here.
     fn list_conversations(
         &self,
         _plan: &LaunchPlan,
@@ -196,6 +198,11 @@ pub trait AgentAdapter: Sync {
         std::fs::create_dir_all(context.session_directory.join("inbox"))?;
         let mut plan = self.terminal_plan(&context.folders[0], "");
         plan.args.clear();
+        if let Some(home) = context.imported_home {
+            let store = crate::conversation_store(self.provider())?;
+            plan.env
+                .insert(store.variable.into(), home.as_os_str().into());
+        }
         if matches!(
             self.provider(),
             Provider::Claude | Provider::Pi | Provider::OpenCode

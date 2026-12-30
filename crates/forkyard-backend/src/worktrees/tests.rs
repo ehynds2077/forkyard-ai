@@ -1114,6 +1114,7 @@ fn bulk_cleanup_spans_projects_with_stable_cwd_scoped_permissions_and_no_new_wor
                 prompt: &session.prompt,
                 instructions: crate::prompts::WORKTREE_CLEANUP.default,
                 resume_id: None,
+                imported_home: None,
                 helper: Path::new("/fixture/forkyard"),
                 session_state_directory: root.path(),
                 session_directory: root.path(),

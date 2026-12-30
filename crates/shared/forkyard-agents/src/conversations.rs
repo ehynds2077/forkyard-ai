@@ -111,7 +111,10 @@ mod tests {
             importable()
                 .map(|(provider, store)| (provider, store.variable))
                 .collect::<Vec<_>>(),
-            [(Provider::Codex, "CODEX_HOME")]
+            [
+                (Provider::Codex, "CODEX_HOME"),
+                (Provider::Claude, "CLAUDE_CONFIG_DIR")
+            ]
         );
         let error = conversation_store(Provider::Pi).unwrap_err().to_string();
         assert_eq!(error, "Forkyard cannot import Pi sessions yet");
