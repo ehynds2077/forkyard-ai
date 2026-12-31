@@ -62,17 +62,17 @@ Then download Forkyard from the [latest release](https://github.com/ehynds2077/f
 
 ### macOS
 
-Open the `.dmg` and drag Forkyard to Applications. It runs on Apple silicon and Intel Macs.
+Double-click the Mac `.zip` or `.dmg` and drag Forkyard to Applications. It runs on Apple silicon and Intel Macs.
 
-The app is not notarized by Apple yet, so macOS blocks it the first time you open it. Try to open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. Or run this before you open it:
+Signed Mac releases with the updater check GitHub when you open Forkyard and every six hours after that. When a newer ZIP is ready, choose **Restart & Update** or **Later**. Agents and terminals keep running. **Settings → About** lets you check manually, finish a deferred update or turn off automatic checks and downloads. If you installed v0.4.2 or earlier, download a newer version once to get the updater.
 
-```sh
-xattr -dr com.apple.quarantine /Applications/Forkyard.app
-```
+Older downloads may lack Apple notarization. If macOS says it can't verify the developer, look for a newer signed download on the [releases page](https://github.com/ehynds2077/forkyard-ai/releases).
 
 ### Windows
 
 Windows 10 version 1809 or later, or Windows 11. Extract the `.zip` to a folder you want to keep, and open `forkyard.exe`. It isn't signed, so SmartScreen may warn you: choose **More info → Run anyway**. See [Windows](docs/windows.md) for current limits.
+
+Windows releases show an alert with a link to the new download. Close the window and extract the new ZIP to update.
 
 ### From source
 

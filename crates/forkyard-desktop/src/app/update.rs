@@ -5,7 +5,12 @@
 //! the user, the app offers a restart when its executable has been replaced by a
 //! different build.
 
-use anyhow::{Context, Result};
+#[cfg(target_os = "macos")]
+mod macos;
+pub(crate) mod release;
+
+use anyhow::{Context, Result, ensure};
+use forkyard_protocol::{backend::connection, host};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -39,13 +44,14 @@ impl Installed {
 }
 
 pub struct AppUpdate {
+    pub releases: release::Releases,
     updates: mpsc::Receiver<Installed>,
     pub available: Option<Installed>,
     dismissed: Option<Installed>,
 }
 
 impl AppUpdate {
-    pub fn watch() -> Self {
+    pub fn watch(root: &Path, primary: bool) -> Self {
         let (tx, updates) = mpsc::sync_channel(1);
         if let Ok(executable) = std::env::current_exe() {
             std::thread::spawn(move || {
@@ -58,9 +64,7 @@ impl AppUpdate {
                         continue;
                     }
                     last = now;
-                    if let Some(installed) = installed_build(&executable)
-                        .ok()
-                        .filter(Installed::differs_from_running)
+                    if let Ok(installed) = installed_build(&executable)
                         && tx.send(installed).is_err()
                     {
                         return;
@@ -69,6 +73,7 @@ impl AppUpdate {
             });
         }
         Self {
+            releases: release::Releases::new(root, primary),
             updates,
             available: None,
             dismissed: None,
@@ -77,7 +82,7 @@ impl AppUpdate {
 
     pub fn poll(&mut self) {
         while let Ok(installed) = self.updates.try_recv() {
-            self.available = Some(installed);
+            self.available = installed.differs_from_running().then_some(installed);
         }
     }
 
@@ -145,13 +150,11 @@ fn launch_target(executable: &Path) -> PathBuf {
 
 /// Starts a helper that waits for this process to exit and then opens the
 /// installed app again. The caller closes the window afterwards.
-pub fn relaunch() -> Result<()> {
-    let executable = std::env::current_exe()?;
-    let target = launch_target(&executable);
+pub fn relaunch(target: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        let open = if cfg!(target_os = "macos") && target != executable {
+        let open = if cfg!(target_os = "macos") && target.extension().is_some_and(|e| e == "app") {
             r#"exec /usr/bin/open "$1""#
         } else {
             r#"exec "$1" </dev/null >/dev/null 2>&1"#
@@ -162,7 +165,7 @@ pub fn relaunch() -> Result<()> {
                 r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; {open}"#
             ))
             .arg(std::process::id().to_string())
-            .arg(&target)
+            .arg(target)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -173,12 +176,62 @@ pub fn relaunch() -> Result<()> {
     }
     #[cfg(not(unix))]
     {
-        Command::new(&target)
+        Command::new(target)
             .stdin(Stdio::null())
             .spawn()
             .context("Could not reopen Forkyard")?;
     }
     Ok(())
+}
+
+pub fn relaunch_installed() -> Result<()> {
+    relaunch(&launch_target(&std::env::current_exe()?))
+}
+
+/// Only the workspace backend may be replaced. The independent host keeps
+/// existing agents, terminals and approvals alive across the change.
+fn backend_ready(root: &Path, target: &str) -> Result<uuid::Uuid> {
+    let endpoint = connection::read_endpoint(root)?;
+    ensure!(
+        endpoint
+            .capabilities
+            .iter()
+            .any(|c| c == "persistent_sessions_v1")
+            && semver::Version::parse(&endpoint.version)? < semver::Version::parse(target)?,
+        "The running backend cannot be updated to this version"
+    );
+    let host = host::Client::read(root)?;
+    host.probe()?;
+    Ok(host.instance())
+}
+
+fn refresh_backend(
+    root: &Path,
+    executable: &Path,
+    target: &str,
+    previous: uuid::Uuid,
+) -> Result<()> {
+    let result = Command::new(executable)
+        .args(["backend", "restart", "--data-dir"])
+        .arg(root)
+        .output()
+        .context("Start the new backend")?;
+    ensure!(
+        result.status.success(),
+        "Backend restart failed. {}",
+        String::from_utf8_lossy(&result.stderr).trim()
+    );
+    let endpoint = connection::read_endpoint(root)?;
+    ensure!(
+        endpoint.version == target,
+        "The backend did not restart on Forkyard {target}"
+    );
+    let current = host::Client::read(root)?;
+    ensure!(
+        current.instance() == previous,
+        "The session host changed during the update"
+    );
+    current.probe()
 }
 
 #[cfg(test)]
@@ -226,6 +279,7 @@ mod tests {
     fn later_hides_only_the_dismissed_build() {
         let (_tx, updates) = mpsc::sync_channel(1);
         let mut update = AppUpdate {
+            releases: release::Releases::new(Path::new("."), false),
             updates,
             available: Some(Installed {
                 commit: "aaaaaaa1".into(),

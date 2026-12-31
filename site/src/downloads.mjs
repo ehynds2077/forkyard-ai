@@ -5,14 +5,14 @@ const releases = `https://github.com/${repo}/releases`;
 export function installerLinks({ tag_name: tag, assets }) {
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error("Unexpected release tag");
   const version = tag.slice(1);
-  function installer(suffix) {
-    const name = `Forkyard-${version}-${suffix}`;
-    if (!assets.some(asset => asset.name === name && asset.state === "uploaded")) {
-      throw new Error(`Missing installer ${name}`);
-    }
+  function installer(...suffixes) {
+    const name = suffixes.map(suffix => `Forkyard-${version}-${suffix}`).find(candidate =>
+      assets.some(asset => asset.name === candidate && asset.state === "uploaded")
+    );
+    if (!name) throw new Error(`Missing installer for ${suffixes.join(" or ")}`);
     return `${releases}/download/${tag}/${name}`;
   }
-  return { mac: installer("macos.dmg"), windows: installer("windows-x64.zip"), version };
+  return { mac: installer("macos.zip", "macos.dmg"), windows: installer("windows-x64.zip"), version };
 }
 
 export async function downloads(metadata = process.env.INSTALLER_METADATA) {

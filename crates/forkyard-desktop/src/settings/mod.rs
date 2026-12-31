@@ -7,17 +7,18 @@ mod markdown;
 pub mod session_host;
 pub mod view;
 mod worktrees;
-use crate::{session::form, shared::theme};
+use crate::{app::update::release, session::form, shared::theme};
 use cli_versions::CliVersions;
 use eframe::egui::{self, Color32, RichText, Stroke};
 use forkyard_core::{AgentPreset, Provider};
 use forkyard_protocol::backend::PairingStatus;
-use forkyard_protocol::client::{Client, Rpc};
+use forkyard_protocol::client::Client;
 use session_host::{Restart, SessionHost};
 use view::{ProjectTree, SidebarItem, ViewSettings};
 pub(crate) use worktrees::disk_usage::allocated_bytes;
 
 pub enum SettingsAction {
+    Update(release::Action),
     Save,
     OpenSession(forkyard_core::SessionId),
     Cancel,
@@ -215,11 +216,10 @@ impl SettingsDialog {
     pub fn show(
         &mut self,
         ctx: &egui::Context,
-        companion_enabled: bool,
-        pairing: PairingStatus,
-        rpc: &Rpc,
+        client: &Client,
         provider: Provider,
         host: &SessionHost,
+        releases: &release::Releases,
     ) -> Option<SettingsAction> {
         if self.cli_versions.poll() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -335,24 +335,23 @@ impl SettingsDialog {
                                         None
                                     }
                                     SettingsPage::Instructions => {
-                                        self.instructions.show(ui, rpc);
+                                        self.instructions.show(ui, &client.rpc());
                                         None
                                     }
                                     SettingsPage::Worktrees => {
                                         theme::compact_style(ui);
                                         crate::settings::view::scale_style(ui, z);
-                                        self.worktrees.show(ui, rpc, provider);
+                                        self.worktrees.show(ui, &client.rpc(), provider);
                                         self.worktrees
                                             .take_opened()
                                             .map(SettingsAction::OpenSession)
                                     }
                                     SettingsPage::Companion => {
-                                        companion(ui, companion_enabled, &pairing)
+                                        companion(ui, client.companion_enabled, &client.pairing)
                                     }
                                     SettingsPage::Host => self.session_host(ui, host),
                                     SettingsPage::About => {
-                                        about(ui);
-                                        None
+                                        about(ui, releases, self.dirty()).map(SettingsAction::Update)
                                     }
                                 };
                                 if page_action.is_some() {
@@ -1069,7 +1068,12 @@ fn companion(ui: &mut egui::Ui, enabled: bool, pairing: &PairingStatus) -> Optio
     action
 }
 
-fn about(ui: &mut egui::Ui) {
+fn about(
+    ui: &mut egui::Ui,
+    updates: &release::Releases,
+    dirty_settings: bool,
+) -> Option<release::Action> {
+    let mut action = None;
     let commit = env!("FORKYARD_BUILD_COMMIT");
     let dirty = env!("FORKYARD_BUILD_DIRTY") == "true";
     section_label(ui, "Installed build");
@@ -1081,8 +1085,12 @@ fn about(ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing.y = 2.0 * z;
                 ui.label(RichText::new("Forkyard").size(16.0 * z).strong());
                 ui.label(
-                    RichText::new(format!("Build {}", &commit[..commit.len().min(7)]))
-                        .color(theme::subtle()),
+                    RichText::new(format!(
+                        "Version {} · Build {}",
+                        release::CURRENT,
+                        &commit[..commit.len().min(7)]
+                    ))
+                    .color(theme::subtle()),
                 );
             });
             if dirty {
@@ -1091,6 +1099,9 @@ fn about(ui: &mut egui::Ui) {
                 });
             }
         });
+        if updates.packaged {
+            return;
+        }
         ui.add_space(6.0);
         row_divider(ui);
         for (index, (label, value)) in [
@@ -1118,6 +1129,58 @@ fn about(ui: &mut egui::Ui) {
             });
         }
     });
+    ui.add_space(14.0);
+    section_label(ui, "Updates");
+    card(ui, |ui| {
+        let view = updates.view();
+        setting_row_colored(
+            ui,
+            &view.title,
+            if view.warning {
+                theme::wait()
+            } else {
+                theme::title()
+            },
+            &view.detail,
+            |ui| {
+                if let Some((label, command)) = view.button {
+                    let restart = command == release::Action::Install;
+                    let button = if restart {
+                        theme::primary(label)
+                    } else {
+                        egui::Button::new(label)
+                    };
+                    if ui
+                        .add_enabled(!restart || !dirty_settings, button)
+                        .on_disabled_hover_text("Save or discard your settings before restarting.")
+                        .clicked()
+                    {
+                        action = Some(command);
+                    }
+                } else {
+                    theme::working_indicator(ui);
+                }
+            },
+        );
+        if updates.packaged {
+            row_divider(ui);
+            let mut automatic = updates.automatic;
+            let detail = if cfg!(target_os = "macos") {
+                "Download updates in the background. You choose when to restart."
+            } else {
+                "Let me know when a new version is available."
+            };
+            setting_row(ui, "Automatic updates", detail, |ui| {
+                toggle(ui, &mut automatic, "Automatic updates");
+            });
+            if automatic != updates.automatic {
+                action = Some(release::Action::Automatic(automatic));
+            }
+        }
+    });
+    ui.add_space(6.0);
+    ui.hyperlink_to("Release notes and downloads", release::RELEASES);
+    action
 }
 
 fn nav_item(

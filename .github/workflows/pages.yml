@@ -19,7 +19,9 @@ jobs:
   build:
     if: >-
       github.repository == 'ehynds2077/forkyard-ai' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        (github.event.workflow_run.event == 'workflow_dispatch' || vars.FORKYARD_MACOS_SIGNING == 'enabled')))
     runs-on: ubuntu-latest
     permissions:
       contents: read

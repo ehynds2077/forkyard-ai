@@ -37,9 +37,14 @@ image = { version = "0.25.10", default-features = false, features = ["gif", "ico
 rfd = "0.17.2"
 open = "5"
 url = "2"
+semver = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+sha2 = "0.10"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSResponder", "NSDockTile", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSString", "NSURL"] }

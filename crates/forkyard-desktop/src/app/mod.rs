@@ -11,7 +11,7 @@ pub mod open_in;
 pub mod panes;
 pub mod sidebar;
 mod toast;
-mod update;
+pub(crate) mod update;
 mod window_capture;
 
 use crate::{
@@ -188,7 +188,10 @@ impl ForkyardApp {
             .transpose()?;
         Ok(Self {
             disk_space: disk_space::DiskSpace::watch(controller.data_root.clone()),
-            app_update: update::AppUpdate::watch(),
+            app_update: update::AppUpdate::watch(
+                &controller.data_root,
+                register_viewer && preview.is_none(),
+            ),
             session_host: crate::settings::session_host::SessionHost::new(
                 controller.data_root.clone(),
             ),
@@ -649,12 +652,64 @@ impl ForkyardApp {
         self.focus_dialog = true;
     }
 
-    /// Offers a restart once a newer build has been installed over this one.
+    fn update_action(&mut self, action: update::release::Action) {
+        use update::release::Action;
+        if matches!(action, Action::Install | Action::RefreshBackend) {
+            let workspace = &self.controller.workspace;
+            let busy = workspace
+                .integrations
+                .iter()
+                .any(|job| job.status.is_active())
+                || workspace.sessions.iter().any(|session| {
+                    matches!(
+                        session.status,
+                        SessionStatus::Provisioning | SessionStatus::Integrating
+                    )
+                });
+            if busy || !self.controller.connected() || self.session_host.restart.is_some() {
+                self.notice = Some(Notice::new(if busy {
+                    "Wait for session setup and merges to finish before updating.".into()
+                } else {
+                    "Wait for Forkyard’s services to reconnect before updating.".into()
+                }));
+                return;
+            }
+            if let Err(error) = self.save_layout() {
+                self.notice = Some(Notice::new(format!(
+                    "Save layout before updating: {error:#}"
+                )));
+                return;
+            }
+        }
+        if let Err(error) = self.app_update.releases.act(action) {
+            self.notice = Some(Notice::new(format!("{error:#}")));
+        }
+    }
+
+    /// An externally installed build takes precedence over an online update.
     fn update_banner(&mut self, ui: &mut egui::Ui) {
-        let Some(installed) = self.app_update.pending().cloned() else {
+        let installing = self.app_update.releases.installing();
+        let installed = self.app_update.pending().filter(|_| !installing);
+        let release = self.app_update.releases.view();
+        let (title, detail, button) = if let Some(build) = installed {
+            (
+                "Forkyard was updated".to_owned(),
+                format!(
+                    "Restart to use build {}. Agents and terminals keep running.",
+                    build.short()
+                ),
+                Some("Restart"),
+            )
+        } else if release.notify && (installing || self.app_update.available.is_none()) {
+            (
+                release.title,
+                release.detail,
+                release.button.map(|(label, _)| label),
+            )
+        } else {
             return;
         };
-        let mut restart = false;
+        let mut clicked = false;
         let mut later = false;
         egui::Panel::top("app_update")
             .frame(
@@ -664,31 +719,49 @@ impl ForkyardApp {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    theme::dot(ui, theme::accent());
-                    ui.label(RichText::new("Forkyard was updated").strong());
-                    ui.label(
-                        RichText::new(format!(
-                            "Restart to use build {}. Agents and terminals keep running.",
-                            installed.short()
-                        ))
-                        .color(theme::subtle()),
-                    );
+                    if installing {
+                        theme::working_indicator(ui);
+                    } else {
+                        theme::dot(
+                            ui,
+                            if installed.is_none() && release.warning {
+                                theme::wait()
+                            } else {
+                                theme::accent()
+                            },
+                        );
+                    }
+                    ui.label(RichText::new(title).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        later = ui.button("Later").clicked();
-                        restart = ui
-                            .add(theme::primary("Restart").min_size(egui::vec2(0.0, 26.0)))
-                            .clicked();
+                        if let Some(label) = button {
+                            later = ui.button("Later").clicked();
+                            clicked = ui
+                                .add(theme::primary(label).min_size(egui::vec2(0.0, 26.0)))
+                                .clicked();
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(&detail).color(theme::subtle()))
+                                    .truncate(),
+                            )
+                            .on_hover_text(detail);
+                        });
                     });
                 });
             });
         if later {
-            self.app_update.dismiss();
-        }
-        if restart {
-            match update::relaunch() {
+            if installed.is_some() {
+                self.app_update.dismiss();
+            } else {
+                self.app_update.releases.dismiss();
+            }
+        } else if clicked && installed.is_some() {
+            match update::relaunch_installed() {
                 Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
                 Err(error) => self.notice = Some(Notice::new(format!("{error:#}"))),
             }
+        } else if clicked && let Some((_, action)) = release.button {
+            self.update_action(action);
         }
     }
 
@@ -1516,16 +1589,14 @@ impl ForkyardApp {
             self.merge_queue = None;
         }
         if let Some(dialog) = &mut self.settings_dialog {
-            let companion_enabled = self.controller.companion_enabled;
-            let pairing = self.controller.pairing.clone();
             match dialog.show(
                 ctx,
-                companion_enabled,
-                pairing,
-                &self.controller.rpc(),
+                &self.controller,
                 self.last_provider,
                 &self.session_host,
+                &self.app_update.releases,
             ) {
+                Some(SettingsAction::Update(action)) => self.update_action(action),
                 Some(SettingsAction::OpenSession(id)) => {
                     self.controller.opened.push(id);
                     self.close_dialogs();
@@ -1632,6 +1703,22 @@ impl eframe::App for ForkyardApp {
         self.project_icons.poll(ctx, &self.controller.workspace);
         self.disk_space.poll();
         self.app_update.poll();
+        if let Some(target) = self.app_update.releases.poll(
+            &self.controller.backend_version,
+            self.app_update.available.is_some(),
+        ) {
+            match update::relaunch(&target) {
+                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(error) => {
+                    self.notice = Some(Notice::new(format!(
+                        "Update installed. Reopen Forkyard to finish. {error:#}"
+                    )))
+                }
+            }
+        }
+        if self.app_update.releases.installing() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         if let Some(outcome) = self.session_host.poll(&self.controller) {
             self.notice = Some(Notice::new(outcome.unwrap_or_else(|error| {
                 format!("The session host was not restarted: {error}")
@@ -1739,6 +1826,9 @@ impl eframe::App for ForkyardApp {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let connected = self.controller.connected();
         self.update_banner(ui);
+        if self.app_update.releases.installing() {
+            ui.disable();
+        }
         self.session_host_banner(ui);
         if let Some(warning) = &self.disk_space.warning {
             egui::Panel::top("disk_space_warning")

@@ -60,6 +60,12 @@ The installer signs with your Apple Development certificate if you have exactly 
 
 `forkyard --build-info` prints the commit an executable was built from.
 
+The release scripts set `FORKYARD_RELEASE_BUILD=1` at compile time for packaged downloads. Local builds, Previews, and attached viewers skip scheduled update checks and never install public builds over themselves. **Settings → About** can still look up a release. The existing on-disk build watcher handles source installs.
+
+The Mac updater expects a GitHub release tagged `vX.Y.Z` with a `Forkyard-X.Y.Z-macos.zip` asset and a SHA-256 digest. It checks both app signatures against the installed Developer ID team, verifies notarization and reads both executables' build metadata. A DMG-only release links to the release page for manual installation.
+
+To test replacement with local artifacts, set `FORKYARD_TEST_OLD_APP` to an earlier Forkyard.app, `FORKYARD_TEST_MAC_ZIP` to a notarized ZIP and `FORKYARD_TEST_VERSION` to its version without the leading v. Run `cargo test -p forkyard-desktop --bin forkyard signed_update_preserves_preview_session_host -- --ignored`. The test works on copies in a disposable Preview workspace.
+
 ## Opt-in tests
 
 These need the real tools, but no model credits:

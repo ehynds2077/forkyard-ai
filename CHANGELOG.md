@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.4.3
+
+- **On Mac with 0.4.2 or earlier**, download the Mac ZIP once, open it,
+  and drag Forkyard to Applications. Quit the old window and open the new
+  app. This universal build is signed and notarized for Apple silicon and
+  Intel Macs.
+- Forkyard now checks for stable releases on launch and every six hours.
+  On Mac, it downloads and verifies updates in the background. Choose
+  **Restart & Update** when you're ready, or **Later** to keep working.
+  On Windows, the alert links to the new download.
+- **Settings → About** lets you check for updates, return to a deferred
+  update, or turn off automatic checks.
+- If a manual upgrade leaves an older backend running, choose **Restart
+  backend** to switch to the installed version. Agents and terminals keep
+  running while the backend restarts.
+
 ## 0.4.2
 
 - Import local Claude Code conversations alongside Codex sessions. Press

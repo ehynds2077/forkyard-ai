@@ -1,47 +1,132 @@
-# Builds the downloads for a version tag and attaches them to its GitHub release.
+# The publisher dispatches this workflow on the tag after Xcode notarizes
+# the ZIP. Teams with a local Developer ID key in CI can opt into tag builds.
 name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      draft_id:
+        description: Draft containing the notarized Mac ZIP
+        required: true
+        type: string
+      mac_sha256:
+        description: SHA-256 verified by the signing Mac
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    if: >-
+      github.repository == 'ehynds2077/forkyard-ai' && startsWith(github.ref, 'refs/tags/v') &&
+      ((github.event_name == 'workflow_dispatch' && vars.FORKYARD_MACOS_SIGNING != 'enabled') ||
+       (github.event_name == 'push' && vars.FORKYARD_MACOS_SIGNING == 'enabled'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Draft releases are visible only with push access.
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fqx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Test release handoff
+        run: python3 scripts/test-release.py
+      - name: Fetch and check the staged Mac ZIP
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          MAC_SHA256: ${{ inputs.mac_sha256 }}
+        run: python3 scripts/release-draft.py download "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: macos
+          path: dist/*-macos.zip
+          if-no-files-found: error
+
   macos:
-    if: github.repository == 'ehynds2077/forkyard-ai'
+    needs: prepare
     # Builds for both architectures. GitHub often has no Arm runner free, and
     # cancels a job that waits 15 minutes for one.
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: macos
+          path: dist
+      - name: Verify notarization, signatures and public build revision
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MAC_SHA256: ${{ inputs.mac_sha256 }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          zip="dist/Forkyard-$version-macos.zip"
+          printf '%s  %s\n' "$MAC_SHA256" "$zip" | shasum -a 256 -c -
+          python3 scripts/release-xcode.py --verify-zip "$zip" "$version" "$GITHUB_SHA"
       - uses: dtolnay/rust-toolchain@stable
+        if: github.event_name == 'push'
         with:
           toolchain: '1.95.0'
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - name: Build for Apple silicon and Intel
+        if: github.event_name == 'push'
+        run: scripts/release-macos.sh --build-only
+      - name: Sign and notarize
+        if: github.event_name == 'push'
+        env:
+          SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: |
-          grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build --release --locked -p forkyard-desktop --bin forkyard --target "$target"
-          done
-          lipo -create target/*-apple-darwin/release/forkyard -output target/forkyard
-      - name: Package
-        run: |
-          mkdir -p target/dmg dist
-          scripts/bundle-macos.sh target/forkyard target/dmg/Forkyard.app -
-          ln -s /Applications target/dmg/Applications
-          hdiutil create -volname Forkyard -srcfolder target/dmg -format UDZO "dist/Forkyard-${GITHUB_REF_NAME#v}-macos.dmg"
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d "$RUNNER_TEMP/signing.XXXXXXXX")"
+          keychain="$tmp/release.keychain-db"
+          trap 'security delete-keychain "$keychain" || true; rm -rf "$tmp"' EXIT
+          password="$(openssl rand -hex 24)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          printf %s "$SIGNING_P12" | base64 -D > "$tmp/signing.p12"
+          security import "$tmp/signing.p12" -k "$keychain" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          printf %s "$NOTARY_KEY" | base64 -D > "$tmp/key.p8"
+          xcrun notarytool store-credentials forkyard --key "$tmp/key.p8" --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER" --keychain "$keychain"
+          unset SIGNING_P12 SIGNING_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER
+          FORKYARD_NOTARY_KEYCHAIN="$keychain" scripts/release-macos.sh --package-only
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
         with:
           name: macos
-          path: dist/*
+          path: target/mac-release/*/dist/*.dmg
           if-no-files-found: error
 
   windows:
-    if: github.repository == 'ehynds2077/forkyard-ai'
+    needs: prepare
     runs-on: windows-latest
     env:
+      FORKYARD_RELEASE_BUILD: "1"
       # Run on a PC without the Visual C++ runtime installed.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
@@ -74,7 +159,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Create the release
+      - name: Complete the verified draft and publish both downloads
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ inputs.draft_id }}
+          MAC_SHA256: ${{ inputs.mac_sha256 }}
+        run: python3 scripts/release-draft.py publish "$GITHUB_REF_NAME"
+      - name: Create the release with the hosted DMG
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

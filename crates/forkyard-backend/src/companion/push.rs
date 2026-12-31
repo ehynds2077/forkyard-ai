@@ -20,6 +20,7 @@ use std::{
 use zeroize::Zeroizing;
 
 const TOPIC: &str = "ai.forkyard.companion";
+#[cfg(target_os = "macos")]
 const KEY_SERVICE: &str = "ai.forkyard.companion.apns";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +45,7 @@ pub struct PushConfig {
     pub environment: Environment,
 }
 impl PushConfig {
+    #[cfg(target_os = "macos")]
     fn account(&self) -> String {
         format!(
             "{}.{}.{}",
@@ -531,11 +533,16 @@ pub fn configure(directory: &Path, config: PushConfig, key_path: &Path) -> Resul
     let pem = Zeroizing::new(std::fs::read(key_path).context("Read APNs .p8 key")?);
     let _ = signing_key(&pem)?;
     #[cfg(target_os = "macos")]
-    security_framework::passwords::set_generic_password(KEY_SERVICE, &config.account(), &pem)
-        .context("Store APNs key in Keychain")?;
+    {
+        security_framework::passwords::set_generic_password(KEY_SERVICE, &config.account(), &pem)
+            .context("Store APNs key in Keychain")?;
+        write_private(&directory.join("push.json"), &config)
+    }
     #[cfg(not(target_os = "macos"))]
-    anyhow::bail!("Push key storage currently requires macOS");
-    write_private(&directory.join("push.json"), &config)
+    {
+        let _ = directory;
+        anyhow::bail!("Push key storage currently requires macOS")
+    }
 }
 
 struct Provider {

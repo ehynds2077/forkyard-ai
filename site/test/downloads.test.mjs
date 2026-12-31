@@ -19,6 +19,16 @@ test("direct links use the published release and both expected assets", () => {
   });
 });
 
+test("prefer the notarized app ZIP once its upload completes", () => {
+  const zip = { name: "Forkyard-1.2.3-macos.zip", state: "new" };
+  const both = { ...release, assets: [...release.assets, zip] };
+  assert.equal(installerLinks(both).mac, installerLinks(release).mac);
+  zip.state = "uploaded";
+  assert.ok(installerLinks(both).mac.endsWith(`/${zip.name}`));
+  const zipOnly = { ...release, assets: [zip, release.assets[1]] };
+  assert.deepEqual(installerLinks(zipOnly), installerLinks(both));
+});
+
 test("a Pages build uses verified release metadata without a second API call", async t => {
   const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("unexpected API call"));
   assert.deepEqual(await downloads(JSON.stringify(release)), installerLinks(release));

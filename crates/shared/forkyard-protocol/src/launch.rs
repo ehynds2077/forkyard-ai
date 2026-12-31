@@ -1,5 +1,7 @@
 //! Starting the backend and session host from a pinned copy of the executable.
-use anyhow::{Context, Result, ensure};
+#[cfg(target_os = "macos")]
+use anyhow::ensure;
+use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
